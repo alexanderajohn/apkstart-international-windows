@@ -24,4 +24,4 @@ Mở một tệp APK từ Windows Explorer, xem ứng dụng sắp cài vào Pro
 
 **Trạng thái phát hành.** Developer Preview dành cho người thử nghiệm. Stable 1.0 còn chờ kiểm thử Windows 10/11 trên phần cứng, độ ổn định của Android, ký bản phân phối và hoàn tất rà soát thành phần bên thứ ba. [Các điều kiện phát hành](RELEASE_BLOCKERS.md)
 
-**Dùng thử trên Windows x64.** Gói gồm Portable, Setup và mã SHA-256. Tải từ GitHub Actions cần đăng nhập và có thời hạn đến 07:52 ngày 15/12/2026 (giờ Việt Nam). [Tải gói Windows đã kiểm tra](https://github.com/alexanderajohn/apkstart-international/actions/runs/46548586895/artifacts/15440450973) · [Hướng dẫn tiếng Việt](preview/TESTING.vi.md)
+**Dùng thử trên Windows x64.** Bản Developer Preview công khai có gói Setup, Portable và mã SHA-256. [Trang Release](https://github.com/alexanderajohn/apkstart-international-windows/releases/tag/v1.0.0-rc.1) · [Hướng dẫn tiếng Việt](preview/TESTING.vi.md) · [Báo lỗi](https://github.com/alexanderajohn/apkstart-international-windows/issues/new?template=bug-report.yml)

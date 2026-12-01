@@ -1,0 +1,60 @@
+name: Bug report
+description: Report an ApkStart International bug on Windows.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports in English, Vietnamese, or Simplified Chinese are welcome. Issues are public. Remove private paths, credentials, and personal data from logs or screenshots.
+  - type: input
+    id: version
+    attributes:
+      label: ApkStart version / Phiên bản ApkStart
+      placeholder: "v1.0.0-rc.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: distribution
+    attributes:
+      label: Windows package / Gói Windows
+      options:
+        - Setup
+        - Portable
+        - Source build
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and build / Phiên bản và bản dựng Windows
+      placeholder: "Windows 11 24H2, build 26100, x64"
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: CPU, GPU, RAM, and Android runtime / Cấu hình máy và Android
+      description: Include whether this is a physical machine or a VM and the Android version if known.
+  - type: input
+    id: package
+    attributes:
+      label: Android app and format / Ứng dụng Android và định dạng
+      description: Include the app version and APK, APKS, or XAPK format if relevant.
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce / Các bước tái hiện
+      description: Include the last step that worked and the wording of any error.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior / Kết quả mong đợi và thực tế
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Logs or screenshots / Log hoặc ảnh màn hình
+      description: Attach only information you can share publicly.

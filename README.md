@@ -3,17 +3,21 @@
 > **Unofficial, independent community fork** of [RoutineMiku/ApkStart](https://github.com/RoutineMiku/apkstart).
 > Android apps in desktop-like Windows windows — with English, Vietnamese, and Simplified Chinese UI support.
 
-**Stable 1.0 status — Release Blocked.** Version `1.0.0-rc.1` is an unsigned Windows evaluation build. Physical Android 14 results, the full international UX review and production signing are outstanding.
+## Download for Windows x64
 
-[Giới thiệu dự án bằng tiếng Việt — ảnh giao diện, đóng góp của fork và kiểm thử Android 14](docs/PROJECT.vi.md)
+**[Download Setup (.exe)](https://github.com/alexanderajohn/apkstart-international-windows/releases/download/v1.0.0-rc.1/ApkStart-International-1.0.0-rc.1-Setup.exe)** · **[Download Portable (.zip)](https://github.com/alexanderajohn/apkstart-international-windows/releases/download/v1.0.0-rc.1/ApkStart-International-1.0.0-rc.1-Windows-x64-Portable.zip)** · [Release notes](https://github.com/alexanderajohn/apkstart-international-windows/releases/tag/v1.0.0-rc.1) · [SHA-256 checksums](https://github.com/alexanderajohn/apkstart-international-windows/releases/download/v1.0.0-rc.1/SHA256SUMS.txt)
 
-## Try the Windows candidate
+**Developer Preview `1.0.0-rc.1`.** Both packages are unsigned. The setup wizard downloads Google's Android Emulator and system image separately. Physical Windows 10/11 and full Android runtime validation remain open.
 
-**[Get the verified Windows x64 Developer Preview](https://github.com/alexanderajohn/apkstart-international/actions/workflows/tester-preview.yml)**. Sign in to GitHub, open the latest successful run on `feature/international-foundation` and download **ApkStart-International-Windows-Tester-Preview** under **Artifacts**. Each kit is available for 14 days. It includes Portable, Setup, their SHA-256 checksums and the [English](docs/preview/TESTING.en.md) and [Vietnamese](docs/preview/TESTING.vi.md) instructions.
+**Installation guides** · [English](docs/preview/TESTING.en.md) · [Tiếng Việt](docs/preview/TESTING.vi.md) · [简体中文](docs/preview/TESTING.zh-CN.md)
 
-Download the Portable or Setup artifact for a **verified revision** in the [build and verification table](docs/DEVELOPMENT_PROGRESS.md). Extract the Portable ZIP into its own directory and open `ApkStart International.exe`. For Setup, verify the executable against the revision-specific SHA-256 in the [candidate guide](docs/CANDIDATE_VALIDATION.md). Back up existing Profiles and AVDs before testing upgrades.
+**[Report a bug](https://github.com/alexanderajohn/apkstart-international-windows/issues/new?template=bug-report.yml)** · [Windows build and test results](https://github.com/alexanderajohn/apkstart-international-windows/actions/runs/46568786647) · [Giới thiệu dự án bằng tiếng Việt](docs/PROJECT.vi.md)
 
-See the [installation, rollback and comparison guide](docs/CANDIDATE_VALIDATION.md), [Android hardware procedure](docs/LIVE_ANDROID_VALIDATION.md) and [release blockers](docs/RELEASE_BLOCKERS.md). The Windows packages contain the launcher. Android SDK components are downloaded separately from Google's indexes.
+## Windows screenshots
+
+![ApkStart International on Windows showing Android Profiles, runtime checks, and backup controls](docs/images/international-windows-profiles.png)
+
+The screenshot shows an [earlier packaged Windows build](docs/PROJECT.vi.md). Use a new test Profile when trying the public preview.
 
 ## Why this fork?
 
@@ -27,16 +31,15 @@ See the [installation, rollback and comparison guide](docs/CANDIDATE_VALIDATION.
 Clone the international fork and use Node.js 22.12 or newer to develop and package on Windows x64. The Windows unit matrix also exercises Node.js 20.
 
 ```powershell
-git clone https://github.com/alexanderajohn/apkstart-international.git
-cd apkstart-international
-git switch feature/international-foundation
+git clone https://github.com/alexanderajohn/apkstart-international-windows.git
+cd apkstart-international-windows
 npm ci
 npm run test:international
 npm run audit:international
 npm run dev
 ```
 
-Windows CI builds and smoke-tests the launcher. The hosted Android workflow exercises signed APKs on Linux/KVM and Windows Server/WHPX. Physical Windows 10/11 testing remains open.
+[Windows CI](https://github.com/alexanderajohn/apkstart-international-windows/actions/runs/46568786647) builds and smoke-tests the launcher. The [earlier hosted Android run](https://github.com/alexanderajohn/apkstart-international/actions/runs/46473490234) exercised signed APKs on Linux/KVM and Windows Server/WHPX. Physical Windows 10/11 testing remains open.
 
 ## Language workflow
 
@@ -50,7 +53,7 @@ Windows CI builds and smoke-tests the launcher. The hosted Android workflow exer
 
 ## Build notes
 
-Use the feature branch’s Windows CI for the unsigned evaluation builds. The separate Android workflow boots Google Play API 34 guests, installs fixtures, checks the foreground Activity and tests persistent Profile data. See the [release gates](docs/CANDIDATE_VALIDATION.md).
+See the [public prerelease](https://github.com/alexanderajohn/apkstart-international-windows/releases/tag/v1.0.0-rc.1) for downloads and the [validation notes](docs/CANDIDATE_VALIDATION.md) for release criteria and historical builds.
 
 ## Credits and license
 
@@ -60,6 +63,7 @@ The original [ApkStart project](https://github.com/RoutineMiku/apkstart) is by *
 
 - [Tiếng Việt](README.vi.md)
 - [Original Chinese upstream README](docs/UPSTREAM_README.zh-CN.md)
+
 ## SmartCheck — inspect APKs before installation
 
 SmartCheck performs a local read-only inspection when the user selects or drags an APK in the Electron UI. It displays Android API requirements, native ABIs, requested/sensitive permissions, APK signing **evidence only (not a cryptographic signature verification)** and SHA-256. No content is uploaded, Android does not start during analysis, and installation requires a deliberate confirmation click.

@@ -6,13 +6,11 @@ ApkStart International hướng tới trải nghiệm chạy ứng dụng Androi
 
 ## Dùng thử trên Windows
 
-**[Tải Developer Preview cho Windows x64](https://github.com/alexanderajohn/apkstart-international/actions/runs/46548586895/artifacts/15440450973)**. Gói của commit `03c81415` gồm Portable, Setup, mã SHA-256 và hướng dẫn tiếng Việt. Đăng nhập GitHub để tải từ Actions trước 07:52 ngày 15/12/2026 (giờ Việt Nam). [Cách dùng thử](docs/preview/TESTING.vi.md)
+**[Tải Setup (.exe)](https://github.com/alexanderajohn/apkstart-international-windows/releases/download/v1.0.0-rc.1/ApkStart-International-1.0.0-rc.1-Setup.exe)** · **[Tải Portable (.zip)](https://github.com/alexanderajohn/apkstart-international-windows/releases/download/v1.0.0-rc.1/ApkStart-International-1.0.0-rc.1-Windows-x64-Portable.zip)** · [Trang Release](https://github.com/alexanderajohn/apkstart-international-windows/releases/tag/v1.0.0-rc.1) · [Mã SHA-256](https://github.com/alexanderajohn/apkstart-international-windows/releases/download/v1.0.0-rc.1/SHA256SUMS.txt)
 
-**Phiên bản 1.0.0-rc.1 đang ở trạng thái Release Blocked.** GitHub Actions đã chạy APK thật trên Android 14 với Windows Server và Linux. Kiểm thử trên máy Windows 10/11, kiểm tra đầy đủ ba ngôn ngữ và ký bản phân phối vẫn còn mở.
+**Developer Preview `1.0.0-rc.1` cho Windows x64.** Các gói chưa ký số. Trình thiết lập tải Android Emulator và ảnh hệ thống riêng từ Google. Kiểm thử trên máy thật Windows 10/11 và toàn bộ quy trình Android vẫn đang chờ.
 
-1. Chọn một commit đã đạt Windows CI trong [bảng kết quả và tải xuống](docs/DEVELOPMENT_PROGRESS.md). Tải **Portable** hoặc **Setup** ở đúng dòng của commit đó. Cả hai bản đều chưa ký.
-2. Với Portable, giải nén toàn bộ vào một thư mục rồi mở `ApkStart International.exe`. Với Setup, giải nén và đối chiếu SHA-256 của tệp cài đặt với mã băm của đúng commit trong [hướng dẫn xác minh](docs/CANDIDATE_VALIDATION.md). Sao lưu Profile và AVD trước khi thử nâng cấp.
-3. Mở ứng dụng và làm theo hướng dẫn thiết lập Android. Bộ công cụ Android và ảnh hệ thống được tải riêng. Xem [hướng dẫn cài đặt và khôi phục phiên bản](docs/CANDIDATE_VALIDATION.md).
+[Hướng dẫn tiếng Việt](docs/preview/TESTING.vi.md) · [English](docs/preview/TESTING.en.md) · [简体中文](docs/preview/TESTING.zh-CN.md) · [Báo lỗi](https://github.com/alexanderajohn/apkstart-international-windows/issues/new?template=bug-report.yml)
 
 ## SmartCheck trước khi cài
 

@@ -2,7 +2,7 @@
 
 Thanks for helping. This is an independent fork, not an official RoutineMiku release.
 
-1. Open an issue describing a bug, translation gap, or proposal before making broad architectural changes.
+1. Use the [bug report form](https://github.com/alexanderajohn/apkstart-international-windows/issues/new?template=bug-report.yml) for Windows issues. For translation gaps or proposals, open an issue before making broad architectural changes.
 2. Use English for issue titles and code discussions, with Vietnamese or Chinese when helpful.
 3. Keep translation keys synchronized across `en.json`, `vi.json`, and `zh-CN.json`.
 4. Run `npm run i18n:build`, `npm run test:international`, and `npm run audit:international` before a PR.
