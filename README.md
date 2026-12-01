@@ -1,7 +1,14 @@
-# ApkStart International
+# ApkStart International — Open-source Android app runner for Windows
+
+[English](README.md) · [Tiếng Việt](README.vi.md) · [简体中文安装指南](docs/preview/TESTING.zh-CN.md) · [Discussions](https://github.com/alexanderajohn/apkstart-international-windows/discussions)
 
 > **Unofficial, independent community fork** of [RoutineMiku/ApkStart](https://github.com/RoutineMiku/apkstart).
-> Android apps in desktop-like Windows windows — with English, Vietnamese, and Simplified Chinese UI support.
+
+ApkStart International is a free, open-source Android app runner for Windows x64. It aims to make opening APK files from Windows File Explorer and using Android apps in desktop-like windows more convenient, with English, Vietnamese and Simplified Chinese UI support. It uses Google's Android Emulator and Android system image; APKs do not execute natively as Windows programs.
+
+Explore the Developer Preview if you need an open-source Android runtime, a Windows APK launcher, or an experimental option after Windows Subsystem for Android (WSA). ApkStart is not a drop-in WSA replacement, and real-world Windows 10/11 compatibility is still being validated.
+
+**[Getting started](docs/preview/TESTING.en.md)** · **[Frequently asked questions](docs/preview/FAQ.en.md)** · **[Ask a question or share feedback](https://github.com/alexanderajohn/apkstart-international-windows/discussions)**
 
 ## Download for Windows x64
 
@@ -12,6 +19,16 @@
 **Installation guides** · [English](docs/preview/TESTING.en.md) · [Tiếng Việt](docs/preview/TESTING.vi.md) · [简体中文](docs/preview/TESTING.zh-CN.md)
 
 **[Report a bug](https://github.com/alexanderajohn/apkstart-international-windows/issues/new?template=bug-report.yml)** · [Windows build and test results](https://github.com/alexanderajohn/apkstart-international-windows/actions/runs/46568786647) · [Giới thiệu dự án bằng tiếng Việt](docs/PROJECT.vi.md)
+
+## What can you do with ApkStart?
+
+- Open APK files from Windows Explorer with a native approval step.
+- Separate Android environments with Profiles; one active Profile at a time.
+- Inspect APK metadata locally with [SmartCheck](docs/SMARTCHECK.md).
+- Create password-encrypted backups and review restore operations before applying them.
+- Diagnose runtime problems and observe resource usage with the preview tools.
+
+**Testing welcome:** use a new test Profile and share successful or failed installation results in [GitHub Discussions](https://github.com/alexanderajohn/apkstart-international-windows/discussions). For reproducible bugs, [open an issue](https://github.com/alexanderajohn/apkstart-international-windows/issues/new?template=bug-report.yml). Read the [FAQ](docs/preview/FAQ.en.md) for runtime requirements and limitations.
 
 ## Windows demo
 

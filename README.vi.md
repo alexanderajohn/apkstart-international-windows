@@ -1,8 +1,14 @@
-# ApkStart International — Tiếng Việt
+# ApkStart International — Chạy ứng dụng Android trên Windows
 
-**Đây là dự án fork độc lập, không phải bản phát hành chính thức của RoutineMiku.**
+[English](README.md) · [Tiếng Việt](README.vi.md) · [简体中文安装指南](docs/preview/TESTING.zh-CN.md)
 
-ApkStart International hướng tới trải nghiệm chạy ứng dụng Android trên Windows bằng cửa sổ riêng, cùng giao diện tiếng Anh, tiếng Việt và tiếng Trung giản thể.
+**Đây là dự án mã nguồn mở fork độc lập, không phải bản phát hành chính thức của [RoutineMiku/ApkStart](https://github.com/RoutineMiku/apkstart).**
+
+ApkStart International hướng tới trải nghiệm mở tệp APK từ Windows File Explorer và chạy ứng dụng Android trong cửa sổ riêng, cùng giao diện tiếng Anh, tiếng Việt và tiếng Trung giản thể. Phần mềm sử dụng Android Emulator và ảnh hệ thống của Google, không chạy APK trực tiếp như chương trình Windows gốc.
+
+Bản Developer Preview phù hợp để tìm hiểu giải pháp chạy APK trên Windows, quản lý môi trường Android riêng hoặc thử một lựa chọn khác sau WSA. Đây không phải giải pháp thay thế WSA tương đương hoàn toàn; kiểm thử Windows 10/11 trên máy thật vẫn đang chờ.
+
+**[Hướng dẫn cài đặt](docs/preview/TESTING.vi.md)** · **[Câu hỏi thường gặp (English)](docs/preview/FAQ.en.md)** · **[Hỏi đáp và góp ý](https://github.com/alexanderajohn/apkstart-international-windows/discussions)**
 
 ## Dùng thử trên Windows
 
@@ -11,6 +17,10 @@ ApkStart International hướng tới trải nghiệm chạy ứng dụng Androi
 **Developer Preview `1.0.0-rc.1` cho Windows x64.** Các gói chưa ký số. Trình thiết lập tải Android Emulator và ảnh hệ thống riêng từ Google. Kiểm thử trên máy thật Windows 10/11 và toàn bộ quy trình Android vẫn đang chờ.
 
 [Hướng dẫn tiếng Việt](docs/preview/TESTING.vi.md) · [English](docs/preview/TESTING.en.md) · [简体中文](docs/preview/TESTING.zh-CN.md) · [Báo lỗi](https://github.com/alexanderajohn/apkstart-international-windows/issues/new?template=bug-report.yml)
+
+## Góp ý và kiểm thử thực tế
+
+Hãy dùng Profile thử nghiệm mới và APK đáng tin cậy. Nếu đã thử trên Windows 10/11, anh/chị có thể chia sẻ phiên bản Windows, cấu hình máy, thao tác và kết quả tại [GitHub Discussions](https://github.com/alexanderajohn/apkstart-international-windows/discussions), hoặc [báo lỗi](https://github.com/alexanderajohn/apkstart-international-windows/issues/new?template=bug-report.yml) nếu có bước tái hiện rõ ràng. Không gửi mật khẩu, token hoặc dữ liệu cá nhân trong log.
 
 ## Demo trên Windows
 
