@@ -20,3 +20,5 @@
 ## Report a problem
 
 [Open a bug report](https://github.com/alexanderajohn/apkstart-international-windows/issues/new?template=bug-report.yml) with the ApkStart version, Windows version and build, package format, and steps to reproduce. Remove private file paths and data from logs before attaching them.
+
+[Code signing policy](../CODE_SIGNING_POLICY.md) · [Privacy policy](../privacy.md) · [Build provenance](../BUILD_PROVENANCE.md). SignPath application pending; RC1 remains unsigned.

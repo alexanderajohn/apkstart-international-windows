@@ -5,6 +5,14 @@ on:
     branches: [main, feature/international-foundation]
   pull_request:
   workflow_dispatch:
+    inputs:
+      attest_preview:
+        description: Build and verify an attested preview (no release publication)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -21,6 +29,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -74,6 +84,8 @@ jobs:
     name: Build Windows developer preview (no Android runtime)
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/international-foundation'
     needs: test
+    outputs:
+      provenance_artifact_id: ${{ steps.provenance_upload.outputs.artifact-id }}
     runs-on: windows-latest
     timeout-minutes: 35
 
@@ -81,6 +93,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -286,3 +299,101 @@ jobs:
             asi-signed-smoke.png
           retention-days: 3
           if-no-files-found: ignore
+
+      - name: Stage exact tested binaries for opt-in provenance
+        if: github.repository == 'alexanderajohn/apkstart-international-windows' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.attest_preview) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[attest-preview]')))
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $portable = 'dist/ApkStart-International-win64-portable'
+          node scripts/asi/candidate-files.cjs verify $portable candidate-files.json $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Tested portable inventory changed' }
+          $pkg = Get-Content -Raw (Join-Path $portable 'resources/app/package.json') | ConvertFrom-Json
+          $setup = @(Get-ChildItem -File 'dist/release/*-Setup.exe')
+          if ($setup.Count -ne 1) { throw 'Expected one Setup executable' }
+          $hash = (Get-FileHash -LiteralPath $setup[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Content -Raw dist/release/SHA256SUMS).Trim() -cne "$hash  $($setup[0].Name)") { throw 'Tested Setup checksum changed' }
+          $prefix = "ApkStart-International-$($pkg.version)-$($env:GITHUB_SHA.Substring(0,12))-Preview"
+          $out = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'provenance-preview')
+          $setupOut = Join-Path $out.FullName "$prefix-Setup.exe"
+          $zipOut = Join-Path $out.FullName "$prefix-Portable.zip"
+          Copy-Item -LiteralPath $setup[0].FullName -Destination $setupOut
+          if ((Get-FileHash -LiteralPath $setupOut -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hash) { throw 'Setup copy mismatch' }
+          [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $portable).Path, $zipOut, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+          $check = Join-Path $env:RUNNER_TEMP 'provenance-unpacked'
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($zipOut, $check)
+          node scripts/asi/candidate-files.cjs verify $check candidate-files.json $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Portable ZIP differs from tested tree' }
+          @($setupOut,$zipOut) | ForEach-Object {
+            "$((Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_))"
+          } | Set-Content -Encoding ascii (Join-Path $out.FullName 'SHA256SUMS.txt')
+          $meta = @($setupOut,(Join-Path $portable 'ApkStart International.exe')) | ForEach-Object {
+            $file = Get-Item -LiteralPath $_
+            $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            [pscustomobject]@{File=$file.Name; ProductName=$file.VersionInfo.ProductName; ProductVersion=$file.VersionInfo.ProductVersion; FileVersion=$file.VersionInfo.FileVersion; Authenticode=$sig.Status.ToString(); SHA256=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+          }
+          $meta | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 (Join-Path $out.FullName 'PE-METADATA.json')
+          Copy-Item -LiteralPath 'sbom.cdx.json','candidate-files.json' -Destination $out.FullName
+          "Staged tested unsigned preview from $env:GITHUB_SHA. No release assets changed."
+      - name: Upload immutable provenance candidate
+        if: github.repository == 'alexanderajohn/apkstart-international-windows' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.attest_preview) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[attest-preview]')))
+        id: provenance_upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ApkStart-International-provenance-preview-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/provenance-preview/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  provenance:
+    name: Attest and verify tested preview bytes
+    if: github.repository == 'alexanderajohn/apkstart-international-windows' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.attest_preview) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[attest-preview]')))
+    needs: preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download only the immutable artifact from this build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.preview.outputs.provenance_artifact_id }}
+          path: provenance
+          digest-mismatch: error
+      - name: Verify the two candidate checksums before attestation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd provenance
+          shopt -s nullglob
+          setups=(*-Preview-Setup.exe)
+          portables=(*-Preview-Portable.zip)
+          [[ ${#setups[@]} == 1 && ${#portables[@]} == 1 ]]
+          test "$(wc -l < SHA256SUMS.txt)" -eq 2
+          # PowerShell emits CRLF. Normalize line endings, not binary bytes.
+          tr -d '\r' < SHA256SUMS.txt > SHA256SUMS.lf
+          printf '%s\n' "${setups[0]}" "${portables[0]}" | sort > expected-names
+          awk '{print $2}' SHA256SUMS.lf | sort > recorded-names
+          cmp expected-names recorded-names
+          sha256sum --strict --check SHA256SUMS.lf
+      - name: Generate GitHub build provenance for both exact packages
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            provenance/*-Preview-Setup.exe
+            provenance/*-Preview-Portable.zip
+      - name: Independently verify both attested subjects using GitHub CLI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for file in provenance/*-Preview-Setup.exe provenance/*-Preview-Portable.zip; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml"
+          done
+          echo 'Both newly built preview files verified. Existing RC1 release unchanged; no Authenticode signing performed.' >> "$GITHUB_STEP_SUMMARY"

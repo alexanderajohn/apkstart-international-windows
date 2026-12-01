@@ -20,3 +20,5 @@
 ## Báo lỗi
 
 [Mở mẫu báo lỗi](https://github.com/alexanderajohn/apkstart-international-windows/issues/new?template=bug-report.yml) rồi điền phiên bản ApkStart, phiên bản và bản dựng Windows, định dạng gói APK và các bước tái hiện. Xóa đường dẫn cá nhân hoặc dữ liệu riêng tư khỏi log trước khi đính kèm.
+
+[Code signing policy](../CODE_SIGNING_POLICY.md) · [Quyền riêng tư](../privacy.md) · [Nguồn gốc bản build](../BUILD_PROVENANCE.md). Hồ sơ SignPath đang chờ; RC1 chưa ký số.

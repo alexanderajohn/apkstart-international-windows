@@ -20,3 +20,5 @@
 ## 反馈问题
 
 请[填写错误报告](https://github.com/alexanderajohn/apkstart-international-windows/issues/new?template=bug-report.yml)，注明 ApkStart 版本、Windows 版本及内部版本号、软件包格式和复现步骤。上传日志前请移除私人路径和数据。
+
+[Code signing policy](../CODE_SIGNING_POLICY.md) · [隐私政策](../privacy.md) · [构建来源证明](../BUILD_PROVENANCE.md)。SignPath 申请待审，RC1 仍未签名。

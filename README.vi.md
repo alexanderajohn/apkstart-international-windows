@@ -20,6 +20,8 @@ Bản Developer Preview phù hợp để tìm hiểu giải pháp chạy APK tr�
 
 [Hướng dẫn tiếng Việt](docs/preview/TESTING.vi.md) · [English](docs/preview/TESTING.en.md) · [简体中文](docs/preview/TESTING.zh-CN.md) · [Báo lỗi](https://github.com/alexanderajohn/apkstart-international-windows/issues/new?template=bug-report.yml)
 
+**[Code signing policy](docs/CODE_SIGNING_POLICY.md)** · [Chính sách quyền riêng tư](docs/privacy.md) · [Xác minh nguồn gốc bản build](docs/BUILD_PROVENANCE.md). Đã gửi hồ sơ SignPath; chưa được cấp chữ ký số. RC1 hiện vẫn chưa ký.
+
 ## Góp ý và kiểm thử thực tế
 
 Hãy dùng Profile thử nghiệm mới và APK đáng tin cậy. Nếu đã thử trên Windows 10/11, anh/chị có thể chia sẻ phiên bản Windows, cấu hình máy, thao tác và kết quả tại [GitHub Discussions](https://github.com/alexanderajohn/apkstart-international-windows/discussions), hoặc [báo lỗi](https://github.com/alexanderajohn/apkstart-international-windows/issues/new?template=bug-report.yml) nếu có bước tái hiện rõ ràng. Không gửi mật khẩu, token hoặc dữ liệu cá nhân trong log.

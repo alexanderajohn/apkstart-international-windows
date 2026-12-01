@@ -22,6 +22,8 @@ Explore the Developer Preview if you need an open-source Android runtime, a Wind
 
 **[Report a bug](https://github.com/alexanderajohn/apkstart-international-windows/issues/new?template=bug-report.yml)** · [Windows build and test results](https://github.com/alexanderajohn/apkstart-international-windows/actions/runs/46568786647) · [Giới thiệu dự án bằng tiếng Việt](docs/PROJECT.vi.md)
 
+**[Code signing policy](docs/CODE_SIGNING_POLICY.md)** · [Privacy policy](docs/privacy.md) · [Build provenance](docs/BUILD_PROVENANCE.md). SignPath application submitted; code signing is pending. Existing RC1 binaries are unsigned.
+
 ## What can you do with ApkStart?
 
 - Open APK files from Windows Explorer with a native approval step.
