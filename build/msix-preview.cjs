@@ -67,8 +67,23 @@ async function main(){
   execFileSync(sdk,['pack','/d',stage,'/p',file,'/v'],{stdio:'inherit',windowsHide:true});
   const check=path.join(out,'unpacked');
   execFileSync(sdk,['unpack','/p',file,'/d',check,'/v'],{stdio:'inherit',windowsHide:true});
-  for(const name of ['AppxManifest.xml','AppxBlockMap.xml','[Content_Types].xml']){
-    if(!fs.statSync(path.join(check,name)).size)throw Error('Missing or empty '+name);
+  // MakeAppx unpack does not materialize every OPC metadata part.
+  // Check the actual archive rather than requiring [Content_Types].xml in the unpacked directory.
+  const archiveCheck = [
+    '$ErrorActionPreference = "Stop"',
+    'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+    '$zip = [System.IO.Compression.ZipFile]::OpenRead($env:ASI_MSIX_ARCHIVE)',
+    'try { foreach ($name in @("AppxManifest.xml","AppxBlockMap.xml","[Content_Types].xml")) {',
+    '  $entries = @($zip.Entries | Where-Object { $_.FullName -ceq $name })',
+    '  if ($entries.Count -ne 1 -or $entries[0].Length -le 0) { throw "Missing, duplicate or empty package part: $name" }',
+    '} } finally { $zip.Dispose() }'
+  ].join('\n');
+  const ps = path.join(process.env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+  execFileSync(ps,['-NoProfile','-NonInteractive','-Command',archiveCheck],{
+    env:{...process.env,ASI_MSIX_ARCHIVE:file},stdio:'inherit',windowsHide:true
+  });
+  for(const name of ['AppxManifest.xml','AppxBlockMap.xml']){
+    if(!fs.statSync(path.join(check,name)).size)throw Error('Missing or empty extracted '+name);
   }
   if(fs.readFileSync(path.join(check,'AppxManifest.xml'),'utf8')!==m)throw Error('Unpacked manifest changed');
   await run(['verify',path.join(check,'app'),report,revision]);
