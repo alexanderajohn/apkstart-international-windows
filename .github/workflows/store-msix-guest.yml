@@ -1,0 +1,71 @@
+name: Store installed MSIX real Android guest (not for submission)
+on:
+  push:
+    branches: [store-msix-preview]
+    paths:
+      - '.github/workflows/store-msix-guest.yml'
+      - 'scripts/asi/store-guest-smoke.ps1'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: store-msix-guest-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  guest:
+    if: github.repository == 'alexanderajohn/apkstart-international-windows' && github.ref == 'refs/heads/store-msix-preview'
+    runs-on: windows-2025
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies and verify policy
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test test/store-msix-preview.test.cjs test/store-edition.test.cjs
+      - name: Build the actual Store package
+        shell: pwsh
+        run: |
+          npm exec --offline -- install-electron
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run pack
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node build/msix-preview.cjs
+      - name: Prepare official Android SDK on disposable developer runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = Get-ChildItem "$env:ANDROID_HOME/cmdline-tools" -Recurse -Filter sdkmanager.bat | Select-Object -First 1
+          if (!$sdk) { throw 'Official SDK tools unavailable' }
+          & $sdk.FullName "--sdk_root=$env:ANDROID_HOME" --install 'platform-tools' 'emulator' 'build-tools;35.0.0' 'system-images;android-34;google_apis_playstore;x86_64'
+          if ($LASTEXITCODE -ne 0) { throw 'Google SDK installation failed' }
+      - name: Verify signed upstream APK fixture
+        shell: pwsh
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP 'store-api.apk'
+          curl.exe --proto '=https' --proto-redir '=https' -fLsS --retry 2 'https://github.com/appium/android-apidemos/releases/download/v6.0.18/ApiDemos-debug.apk' -o $file
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture download failed' }
+          if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'a9eecf37b26cd084855c530db81c2bb1b91f4c1b095a04f47aa7c20e2791f686') { throw 'Fixture digest mismatch' }
+          java -jar "$env:ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" verify --verbose --print-certs $file
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture signature verification failed' }
+      - name: Install real MSIX, approve signed APK and observe foreground Android activity
+        shell: powershell
+        env:
+          ASI_RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          $p = @(Get-ChildItem -LiteralPath 'dist/store-preview' -Filter '*.msix' -File)
+          if ($p.Count -ne 1) { throw 'Expected one MSIX' }
+          ./scripts/asi/store-guest-smoke.ps1 -Package $p[0].FullName
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: Store-live-guest-evidence
+          path: ${{ runner.temp }}/store-guest-evidence/
+          if-no-files-found: warn
+          retention-days: 14
