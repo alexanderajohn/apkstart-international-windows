@@ -1,0 +1,370 @@
+const test=require('node:test'), assert=require('node:assert/strict'), fs=require('node:fs'), path=require('node:path');
+const root=path.join(__dirname,'..');
+const dict={};
+for(const code of ['en','vi','zh-CN']) dict[code]=JSON.parse(fs.readFileSync(path.join(root,'src/ui/i18n',code+'.json'),'utf8'));
+test('catalog keys align',()=>{const expected=Object.keys(dict.en).sort();for(const code of ['vi','zh-CN']) assert.deepEqual(Object.keys(dict[code]).sort(),expected);});
+test('all translations are non-empty strings',()=>{for(const d of Object.values(dict)) for(const value of Object.values(d)) assert.ok(typeof value==='string' && value.trim());});
+test('renderer loads all local i18n scripts',()=>{const html=fs.readFileSync(path.join(root,'src/ui/index.html'),'utf8'); for(const f of ['catalogs.js','translator.js','bridge.js']) assert.ok(html.includes('i18n/'+f));});
+test('upstream MIT license remains',()=>assert.ok(fs.readFileSync(path.join(root,'LICENSE'),'utf8').includes('MIT')));
+
+test('failed launches never clear installed app data automatically', () => {
+  const source=fs.readFileSync(path.join(root,'src/core/installer.js'),'utf8');
+  assert.doesNotMatch(source,/pm\s+clear\s+\$\{pkg\}/);
+});
+test('fork self-updater blocks automatic executable replacement', () => {
+  const policy=require('../src/core/update-policy');
+  assert.equal(policy.SELF_UPDATE_ENABLED,false);
+  assert.throws(() => policy.assertSelfUpdateAllowed(), {code:'ASI_UPDATES_DISABLED'});
+  const source=fs.readFileSync(path.join(root,'src/core/updater.js'),'utf8');
+  assert.match(source,/async prepare\(info\)\s*\{\s*assertSelfUpdateAllowed\(\)/);
+  assert.match(source,/apply\(job, opts = \{\}\)\s*\{\s*assertSelfUpdateAllowed\(\)/);
+});
+test('fork release endpoint stays separate from upstream', () => {
+  const source=fs.readFileSync(path.join(root,'src/core/sources.js'),'utf8');
+  assert.match(source,/OWNER_GH = 'alexanderajohn'/);
+  assert.match(source,/REPO = 'apkstart-international'/);
+});
+
+test('primary user journeys have translated labels', () => {
+  const keys=['运行时与环境','一键完成','重置安卓数据','系统语言','检查更新','打开设置','性能与资源占用'];
+  for (const key of keys) {
+    for (const locale of ['en','vi']) assert.notEqual(dict[locale][key], key, locale + ': ' + key);
+  }
+});
+test('catalog includes at least 100 checked UI strings', () => {
+  assert.ok(Object.keys(dict.en).length >= 100);
+});
+
+test('Android permission auto-grants require explicit opt-in', () => {
+  const policy = require('../src/core/permission-policy');
+  assert.equal(policy.autoGrantEnabled({}), false);
+  assert.equal(policy.autoGrantEnabled({engine:{}}), false);
+  assert.equal(policy.autoGrantEnabled({engine:{autoGrantAppPermissions:false}}), false);
+  assert.equal(policy.autoGrantEnabled({engine:{autoGrantAppPermissions:'true'}}), false);
+  assert.equal(policy.autoGrantEnabled({engine:{autoGrantAppPermissions:true}}), true);
+  assert.ok(policy.installVariants('example.apk', {}).every(args => !args.includes('-g')));
+  assert.ok(policy.installVariants('example.apk', {engine:{autoGrantAppPermissions:true}}).some(args => args.includes('-g')));
+});
+test('automatic special Android permission overrides are absent', () => {
+  const adb=fs.readFileSync(path.join(root,'src/core/adb.js'),'utf8');
+  assert.doesNotMatch(adb,/cmd appops set \$\{pkg\} \$\{op\} allow/);
+  assert.match(adb,/installVariants\(file, store.getSettings\(\)\)/);
+});
+test('settings exposes an explicit permission opt-in', () => {
+  const store=fs.readFileSync(path.join(root,'src/core/store.js'),'utf8');
+  const html=fs.readFileSync(path.join(root,'src/ui/index.html'),'utf8');
+  const app=fs.readFileSync(path.join(root,'src/ui/app.js'),'utf8');
+  assert.match(store,/autoGrantAppPermissions:\s*false/);
+  assert.match(html,/id="setAutoGrantAppPermissions"/);
+  assert.match(app,/save\(\{ engine: \{ autoGrantAppPermissions: enabled \} \}\)/);
+  assert.match(app,/autoGrantAppPermissions === true/);
+});
+test('installer does not automatically dismiss Android permission dialogs', () => {
+  const installer=fs.readFileSync(path.join(root,'src/core/installer.js'),'utf8');
+  assert.doesNotMatch(installer,/rt\.client\.dismissPermissionDialog\(/);
+  assert.match(installer,/if \(autoGrant\) \{/);
+});
+
+test('dynamic renderer notifications follow the selected UI language', () => {
+  const vm = require('node:vm');
+  const context={window:{ASI_CATALOGS:dict}};
+  const src=fs.readFileSync(path.join(root,'src/ui/i18n/translator.js'),'utf8');
+  vm.runInNewContext(src,context,{filename:'translator.js'});
+  const translate=context.window.ASI_TRANSLATOR.t;
+  assert.equal(translate('3 个应用','en'),'3 apps');
+  assert.equal(translate('1 个应用','en'),'1 app');
+  assert.equal(translate('2 个应用','vi'),'2 ứng dụng');
+  assert.equal(translate('正在打开 Example App','vi'),'Đang mở Example App…');
+  assert.equal(translate('正在安装 Example App','en'),'Installing Example App…');
+  assert.equal(translate('Example App 已安装','vi'),'Đã cài Example App');
+  assert.equal(translate('5 分钟前','en'),'5 minutes ago');
+  assert.equal(translate('2 小时前','vi'),'2 giờ trước');
+  assert.equal(translate('正在安装 Example App','zh-CN'),'正在安装 Example App');
+  assert.equal(translate('用户原始文本','vi'),'用户原始文本');
+});
+test('destructive app data prompt is localized and remains explicit', () => {
+  const app=fs.readFileSync(path.join(root,'src/ui/app.js'),'utf8');
+  assert.match(app,/window\.confirm\(question\)/);
+  for (const language of ['en','vi','zh-CN']) {
+    assert.ok(dict[language]['清除「{app}」的全部数据？此操作不可撤销。']);
+  }
+});
+
+test('uninstall confirmation dialogs use localized strings', () => {
+  const app=fs.readFileSync(path.join(root,'src/ui/app.js'),'utf8');
+  assert.ok(app.includes('window.ASI_I18N?.t('));
+  const required=["确定卸载「{app}」？\n\n应用数据会一并被清除，桌面快捷方式也会被删除。","确定卸载 ApkStart？\n\n将取消 .apk 文件关联并移除程序。此操作不可撤销。"];
+  for (const key of required) for (const lang of ['en','vi','zh-CN']) assert.ok(dict[lang][key]);
+});
+
+test('runtime pack source only references this fork', () => {
+  const source=fs.readFileSync(path.join(root,'src/core/provision.js'),'utf8');
+  assert.match(source,/api\.github\.com\/repos\/alexanderajohn\/apkstart-international\/releases/);
+  assert.doesNotMatch(source,/repos\/RoutineMiku\/apkstart\/releases/);
+  assert.doesNotMatch(source,/gitee\.com\/daily-miku\/apkstart/);
+});
+test('preview package identity avoids upstream collisions', () => {
+  const source=fs.readFileSync(path.join(root,'build/pack.js'),'utf8');
+  const nsis=fs.readFileSync(path.join(root,'build/installer.nsh'),'utf8');
+  assert.match(source,/ApkStart International\.exe/);
+  assert.match(source,/numericFileVersion\(PKG\.version\)/);
+  assert.match(nsis,/ApkStart International\\/);
+  assert.doesNotMatch(nsis,/taskkill\.exe \/F \/T \/IM adb\.exe/);
+  assert.doesNotMatch(nsis,/taskkill\.exe \/F \/T \/IM emulator\.exe/);
+});
+
+test('portable preview excludes redistributable third-party IME bundle', () => {
+  const pack=fs.readFileSync(path.join(root,'build/pack.js'),'utf8');
+  assert.ok(pack.includes("['package.json', 'src', 'LICENSE', 'CREDITS.md']"));
+  assert.ok(pack.includes('xz-windows.cjs'));
+  assert.ok(!pack.includes('lzma-win32-x64-msvc'));
+  assert.ok(pack.includes('ApkStart-International-win64-portable'));
+});
+
+test('status counts and window branding are internationalized', () => {
+  const vm=require('node:vm'), context={window:{ASI_CATALOGS:dict}};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'src/ui/i18n/translator.js'),'utf8'),context);
+  const t=context.window.ASI_TRANSLATOR.t;
+  assert.equal(t('1 项提示','en'),'1 notice');
+  assert.equal(t('2 项提示','vi'),'2 thông báo');
+  assert.equal(t('1 项待修复','en'),'1 item needs attention');
+  assert.equal(t('3 项待修复','vi'),'3 mục cần sửa');
+  const html=fs.readFileSync(path.join(root,'src/ui/index.html'),'utf8');
+  assert.ok(html.includes('<span class="brand-name">ApkStart International</span>'));
+});
+
+test('privacy-safe diagnostics redact credentials and personal paths', () => {
+  const { redactText, redactValue } = require('../src/core/diagnostic-privacy');
+  const sample = 'C:\\Users\\Alice\\AppData\\Roaming\\sample login jane@example.com Authorization: Bearer abc123456789';
+  const output=redactText(sample);
+  assert.doesNotMatch(output,/Alice|jane@example\.com|abc123456789/);
+  assert.match(output,/C:\\Users\\\[USER\]/);
+  assert.match(output,/\[EMAIL\]/);
+  assert.match(output,/Authorization: \[REDACTED\]/);
+  assert.equal(redactText('https://example.com/download?token=verysecret&version=1').includes('verysecret'), false);
+  assert.equal(redactText('X-API-Key: secret-value').includes('secret-value'), false);
+  assert.equal(redactText('127.0.0.1:5555'), '127.0.0.1:5555');
+  const obj=redactValue({ apiKey:'hello123', path:'/home/bob/project', nested:{password:'letmein', notes:'contact jane@example.com'} });
+  assert.equal(obj.apiKey,'[REDACTED]');
+  assert.equal(obj.nested.password,'[REDACTED]');
+  assert.equal(obj.path,'/home/[USER]/project');
+  assert.doesNotMatch(obj.nested.notes,/jane@example\.com/);
+});
+test('exported diagnostic reports mask secrets while retaining failure evidence', () => {
+  const os=require('node:os'), temp=fs.mkdtempSync(path.join(os.tmpdir(),'asi-diagnostic-test-'));
+  const { writeReport }=require('../src/core/doctor');
+  try {
+    const profile={memoryMB:4096,cores:4,gpu:'auto',port:5554,accelOk:true,
+      homePath:'C:\\Users\\Alice\\Desktop', access_token:'hello123'};
+    const result=writeReport({dataDir:temp,profile,extra:{password:'private123',runtimeDir:'C:\\Users\\Alice\\AppData'},
+      logLines:['emulator: snapshot could not load','Authorization: Bearer qwerty123456','contact jane@example.com']});
+    const body=fs.readFileSync(result.file,'utf8');
+    assert.equal(result.privacy,'best-effort-redacted');
+    assert.doesNotMatch(body,/Alice|hello123|private123|qwerty123456|jane@example\.com/);
+    assert.match(body,/SNAPSHOT/);
+    assert.match(body,/snapshot could not load/);
+    assert.match(body,/Review its contents before sharing/);
+  } finally {
+    fs.rmSync(temp,{recursive:true,force:true});
+  }
+});
+test('diagnostic export UI communicates local storage and manual review', () => {
+  const html=fs.readFileSync(path.join(root,'src/ui/index.html'),'utf8');
+  const app=fs.readFileSync(path.join(root,'src/ui/app.js'),'utf8');
+  assert.ok(html.includes('导出隐私保护诊断报告'));
+  assert.ok(app.includes("title: '隐私保护报告已导出'"));
+});
+
+test('settings action labels and option text have usable translations', () => {
+  const html=fs.readFileSync(path.join(root,'src/ui/index.html'),'utf8');
+  for(const m of html.matchAll(/<(button|option)\b[^>]*>([^<>]+)<\/\1>/g)){
+    const key=m[2].trim();
+    if (!/[\u3400-\u9fff]/.test(key)) continue;
+    for(const lang of ['en','vi','zh-CN']){
+      assert.ok(dict[lang][key]?.trim(),lang+' missing '+key);
+      assert.ok(!dict[lang][key].includes('\ufffd'),lang+' has invalid text for '+key);
+    }
+  }
+});
+
+test('IPC requires the owning window, local page and authorized frame',()=>{
+  const {authorizeSender,externalWebUrl}=require('../src/core/ipc-origin');
+  const {pathToFileURL}=require('node:url');
+  const frame={url:pathToFileURL(require('node:path').join(__dirname,'../src/ui/shell.html')).href};
+  const sender={mainFrame:frame};
+  const events={sender,senderFrame:frame}, windows={shell:{isDestroyed:()=>false,webContents:sender}};
+  assert.doesNotThrow(()=>authorizeSender(events,'shell:close',windows));
+  assert.throws(()=>authorizeSender(events,'backup:restore',windows),/denied/);
+  assert.throws(()=>authorizeSender({...events,senderFrame:{...frame}},'shell:close',windows),/frame/);
+  assert.throws(()=>externalWebUrl('file:///'),/web URL/);
+});
+test('official SDK selection binds component, Windows host, bytes and checksum',()=>{
+  const {archiveFromIndex,base}=require('../src/core/sdk-archive');
+  const part=host=>'<archive><host-os>'+host+'</host-os><complete><size>10</size><checksum type="sha256">'+'a'.repeat(64)+'</checksum><url>'+host+'.zip</url></complete></archive>';
+  const xml='<remotePackage path="emulator"><archives>'+part('linux')+part('windows')+'</archives></remotePackage>';
+  const ref=archiveFromIndex(xml,base+'repository2-3.xml','emulator');
+  assert.equal(ref.url,base+'windows.zip');assert.equal(ref.size,10);
+  assert.throws(()=>archiveFromIndex(xml,base+'repository2-3.xml','platform-tools'),/No verified/);
+  assert.throws(()=>archiveFromIndex(xml.replaceAll('sha256','unknown'),base+'repository2-3.xml','emulator'),/No verified/);
+});
+
+test('offline update and rollback verification requires the separately trusted signing key',async t=>{
+  const crypto=require('node:crypto'),os=require('node:os');
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'asi-update-check-'));
+  t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
+  const fixture=Object.fromEntries(['manifest','signature','key','artifact'].map(k=>[k,path.join(tmp,k)]));
+  fixture.version='0.1.0-beta.1';
+  const keys=crypto.generateKeyPairSync('ed25519');
+  fs.writeFileSync(fixture.key,keys.publicKey.export({format:'pem',type:'spki'}));
+  const payload=Buffer.from('disposable update fixture');
+  fs.writeFileSync(fixture.artifact,payload);
+  const meta=JSON.stringify({product:'org.apkstart.international',version:fixture.version,file:'artifact',
+    size:payload.length,sha256:crypto.createHash('sha256').update(payload).digest('hex')});
+  fs.writeFileSync(fixture.manifest,meta);
+  fs.writeFileSync(fixture.signature,crypto.sign(null,Buffer.from(meta),keys.privateKey));
+  const {verifyUpdate}=require('../scripts/asi/verify-update.cjs');
+  assert.equal((await verifyUpdate(fixture)).version,fixture.version);
+  await assert.rejects(verifyUpdate({...fixture,version:'1.0.0'}),/version/);
+  fs.writeFileSync(fixture.artifact,Buffer.alloc(payload.length));
+  await assert.rejects(verifyUpdate(fixture),/SHA-256/);
+  fs.writeFileSync(fixture.key,crypto.generateKeyPairSync('ed25519').publicKey.export({format:'pem',type:'spki'}));
+  await assert.rejects(verifyUpdate(fixture),/signature/);
+});
+
+test('candidate inventory detects a same-size file replacement',async t=>{
+  const {inventory,validatePayload}=require('../scripts/asi/candidate-files.cjs');
+  const tmp=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'asi-rc-files-'));
+  t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
+  const file=path.join(tmp,'probe.dll');
+  fs.writeFileSync(file,'1234');const first=await inventory(tmp);
+  fs.writeFileSync(file,'4321');const second=await inventory(tmp);
+  assert.equal(first[0].size,second[0].size);
+  assert.notEqual(first[0].sha256,second[0].sha256);
+  assert.throws(()=>validatePayload(second),/missing/);
+});
+
+test('app window labels and accessible controls use the selected language and current window state', () => {
+  const vm = require('node:vm');
+  const elements = new Map();
+  const document = {documentElement:{},addEventListener(){},getElementById(id){
+    if (!elements.has(id)) elements.set(id,{addEventListener(){},setAttribute(key,value){this[key]=value;}});
+    return elements.get(id);
+  }};
+  let update;
+  const window = {ASI_CATALOGS:dict,addEventListener(){},apkstart:{shell:{
+    onState(fn){update=fn;},state:async()=>null,
+  }}};
+  const ctx=vm.createContext({window,document});
+  for (const file of ['i18n/translator.js','shell.js'])
+    vm.runInContext(fs.readFileSync(path.join(root,'src/ui',file),'utf8'),ctx);
+  for (const [locale,max,restore] of [['en','Maximize','Restore window'],['vi','Phóng to','Khôi phục cửa sổ'],['zh-CN','最大化','还原窗口']]) {
+    update({locale,label:'Fossify Calculator',maximized:false});
+    assert.equal(document.documentElement.lang,locale);
+    assert.equal(elements.get('btnMax')['aria-label'],max);
+    update({locale,label:'Fossify Calculator',maximized:true});
+    assert.equal(elements.get('btnMax').title,restore);
+    assert.equal(elements.get('appName').textContent,'Fossify Calculator');
+  }
+});
+
+test('Store packaging cannot stage under the upstream publisher or sign a test certificate', t => {
+  const { spawnSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'asi-store-gate-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = path.join(root, 'build/msix.js');
+  assert.throws(() => require(store).manifest(), /own Store registration/);
+  const result = spawnSync(process.execPath, [store, '--sign', '--allow-placeholder', '--out', dir], { encoding: 'utf8' });
+  assert.equal(result.status, 3);
+  assert.match(result.stderr, /own Store registration/);
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test('the preview opens the project releases page when a release advertises an executable', async () => {
+  const vm = require('node:vm');
+  const renderer = fs.readFileSync(path.join(root, 'src/ui/app.js'), 'utf8');
+  const panel = renderer.slice(renderer.indexOf('function renderUpdate('), renderer.indexOf('function bindSettings('));
+  const nodes = new Map();
+  const events = new Map();
+  const get = id => {
+    if (!nodes.has(id)) nodes.set(id, {
+      style: {}, dataset: {}, addEventListener(event, fn) { events.set(id + ':' + event, fn); }
+    });
+    return nodes.get(id);
+  };
+  const opened = [];
+  const info = { ok: true, hasUpdate: true, tag: 'example', asset: { name: 'setup.exe' }, htmlUrl: 'https://example.org/' };
+  const api = { updateOpenRelease: (...args) => opened.push(args), updateCheck: async () => info };
+  vm.runInNewContext('let lastUpdate;\n' + panel + '\nbindUpdate();', { $: get, api });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get('btnDoUpdate').hidden, false);
+  assert.equal(get('btnDoUpdate').textContent, '打开发行页');
+  await events.get('btnDoUpdate:click')();
+  assert.deepEqual(opened, [[]]);
+  const { Updater } = require('../src/core/updater');
+  assert.equal(Updater.repoUrl(), 'https://github.com/alexanderajohn/apkstart-international/releases');
+});
+
+test('the checked-in Windows icon sizes contain the current fork artwork', () => {
+  const { drawAppIcon } = require('../src/core/png');
+  const { inflateSync } = require('node:zlib');
+  function pixels(png) {
+    const chunks = [];
+    for (let offset = 8; offset < png.length;) {
+      const length = png.readUInt32BE(offset);
+      if (png.toString('ascii', offset + 4, offset + 8) === 'IDAT') {
+        chunks.push(png.subarray(offset + 8, offset + 8 + length));
+      }
+      offset += 12 + length;
+    }
+    return inflateSync(Buffer.concat(chunks));
+  }
+  const dir = path.join(root, 'src/ui/assets');
+  const ico = fs.readFileSync(path.join(dir, 'appicon.ico'));
+  const sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
+  assert.equal(ico.readUInt16LE(4), sizes.length);
+  sizes.forEach((size, i) => {
+    const entry = 6 + 16 * i;
+    const length = ico.readUInt32LE(entry + 8);
+    const offset = ico.readUInt32LE(entry + 12);
+    assert.equal(ico[entry] || 256, size);
+    const expected = pixels(drawAppIcon(size));
+    assert.deepEqual(pixels(ico.subarray(offset, offset + length)), expected);
+    if (size <= 32) assert.deepEqual(pixels(fs.readFileSync(path.join(dir, 'tray-' + size + '.png'))), expected);
+  });
+});
+
+test('empty release list, pre-release and service outage produce distinct update results', async t => {
+  const http = require('node:http');
+  const { SOURCES } = require('../src/core/sources');
+  const { Updater } = require('../src/core/updater');
+  const release = { tag_name: 'v2.0.0-rc.1', prerelease: true, draft: false, assets: [] };
+  let releases = [];
+  let down = false;
+  const server = http.createServer((req, res) => {
+    if (down) { res.writeHead(503).end(); return; }
+    if (req.url === '/releases?per_page=10') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(releases));
+    } else { res.writeHead(404).end(); }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const github = SOURCES.github;
+  const original = { api: github.api, web: github.web };
+  t.after(async () => {
+    Object.assign(github, original);
+    await new Promise(resolve => server.close(resolve));
+  });
+  github.api = github.web = 'http://127.0.0.1:' + server.address().port;
+  const updater = new Updater({ currentVersion: '1.0.0-rc.1', exePath: path.join(root, 'preview.exe') });
+  const check = () => updater.check({ force: true });
+  assert.equal((await check()).noPublishedRelease, true);
+  releases = [release];
+  const found = await check();
+  assert.equal(found.tag, release.tag_name);
+  assert.equal(found.hasUpdate, true);
+  releases = [];
+  const empty = await check();
+  assert.equal(empty.noPublishedRelease, true);
+  assert.equal(empty.hasUpdate, false);
+  down = true;
+  await assert.rejects(check, /503/);
+});

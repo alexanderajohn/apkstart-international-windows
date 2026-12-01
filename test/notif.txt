@@ -1,0 +1,10 @@
+# Synthetic examples for the Android notification parser. No device capture.
+NotificationRecord(pkg=org.example.timer key=synthetic-timer-1 flags=0x0)
+  android.title=String (Timer complete)
+  android.text=String (Your sample timer has finished.)
+NotificationRecord(pkg=android key=synthetic-system-1 flags=0x0)
+  android.title=String (Sample system message)
+NotificationRecord(pkg=org.example.timer key=synthetic-ongoing-1 flags=0x2)
+  android.title=String (Sample ongoing timer)
+NotificationRecord(pkg=org.example.timer key=synthetic-service-1 flags=0x40)
+  android.title=String (Sample foreground service)

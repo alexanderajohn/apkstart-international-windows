@@ -1,0 +1,14 @@
+{
+  "revision": "03c81415a48afe9019f0b6565c622c0bc4a0a11d",
+  "buildRun": "46473507657",
+  "androidRun": "46473490234",
+  "portable": {
+    "id": "15404473325",
+    "sha256": "802554202e190e55a7de49b2061fbeeadadaa4404889ea986661fd676bf32d53"
+  },
+  "setup": {
+    "id": "15405580060",
+    "sha256": "1a710c7aecdc45d62a49d5e591bf860676ee360156075f5bf0ee49acd672979c",
+    "executableSha256": "6578c91a76cb7a2c0b4c3ab2af3410b497c51a36abfd26a4f24840a9ce086e91"
+  }
+}

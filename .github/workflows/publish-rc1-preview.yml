@@ -1,0 +1,27 @@
+name: Publish the approved RC1 Developer Preview
+on:
+  push:
+    branches: [feature/international-foundation]
+    paths: ['docs/preview/releases/v1.0.0-rc.1.json']
+permissions: {}
+concurrency:
+  group: publish-apkstart-rc1
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'alexanderajohn/apkstart-international' && github.ref == 'refs/heads/feature/international-foundation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the tested kit and publish it as a prerelease
+        shell: bash
+        run: bash scripts/asi/publish-rc1.sh

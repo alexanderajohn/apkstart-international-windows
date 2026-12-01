@@ -1,0 +1,66 @@
+{
+  "name": "apkstart-international",
+  "productName": "ApkStart International",
+  "version": "1.0.0-rc.1",
+  "description": "Independent international fork of ApkStart: run Android apps in desktop-style windows, with English and Vietnamese localization.",
+  "main": "src/main.js",
+  "author": "ApkStart International contributors (based on RoutineMiku/ApkStart)",
+  "license": "MIT",
+  "private": true,
+  "homepage": "https://github.com/alexanderajohn/apkstart-international#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alexanderajohn/apkstart-international.git"
+  },
+  "bugs": {
+    "url": "https://github.com/alexanderajohn/apkstart-international/issues"
+  },
+  "keywords": [
+    "android",
+    "emulator",
+    "apk",
+    "windows",
+    "qemu",
+    "electron",
+    "wsa",
+    "freeform"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "os": [
+    "win32",
+    "linux"
+  ],
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "test": "node test/run-tests.js && node test/android-test.js && node test/range-validation-test.js && node test/display-scale-test.js && node test/resources-test.js && node test/drivers-test.js && node test/standalone-test.js && node test/boot-auth-test.js && node test/issue-hardening-test.js && node test/engine-test.js && node test/auto-test.js",
+    "pack": "node build/pack.js",
+    "runtime": "node build/prepare-runtime.js",
+    "build:exe": "node build/prepare-runtime.js && electron-builder --win nsis --config electron-builder.yml",
+    "selftest": "node scripts/selftest.js",
+    "assoc:on": "node scripts/assoc.js on",
+    "assoc:off": "node scripts/assoc.js off",
+    "test:boot": "node test/boot-test.js",
+    "pack:linux": "electron-builder --linux AppImage --config electron-builder.yml",
+    "icons": "node build/build-icons.js",
+    "shots": "electron build/store-shots.js",
+    "pack:full": "node build/pack.js --full",
+    "test:international": "node --test test/international.test.cjs test/smartcheck.test.cjs test/auto-repair.test.cjs test/performance.test.cjs test/profiles.test.cjs test/backup-center.test.cjs test/encrypted-backup.test.cjs test/portable-migration.test.cjs test/recovery-vault.test.cjs test/sealed-safety-vault.test.cjs test/safety-retention.test.cjs test/disaster-health.test.cjs test/restore-drill.test.cjs test/recovery-audit.test.cjs test/audit-signing.test.cjs test/signing-key-management.test.cjs test/trust-lifecycle.test.cjs test/trust-hardening.test.cjs test/runtime-readiness.test.cjs test/apk-install-guard.test.cjs test/profile-runtime-guard.test.cjs test/adb-authentication.test.cjs test/pass19-integration.test.cjs test/install-session.test.cjs test/runtime-owner.test.cjs test/guest-evidence.test.cjs test/shared-profile.test.cjs",
+    "audit:international": "node scripts/asi/audit.cjs",
+    "i18n:build": "node scripts/asi/build-catalogs.cjs",
+    "test:runtime:live": "node scripts/asi/live-runtime-smoke.cjs",
+    "pack:setup": "electron-builder --prepackaged dist/ApkStart-International-win64-portable --win nsis --x64 --config electron-builder.yml --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.3.4",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "@napi-rs/lzma": "^1.5.3"
+  },
+  "overrides": {
+    "minimatch@>=7 <11.0.1": "11.0.1"
+  }
+}
