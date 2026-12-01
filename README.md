@@ -13,11 +13,13 @@
 
 **[Report a bug](https://github.com/alexanderajohn/apkstart-international-windows/issues/new?template=bug-report.yml)** · [Windows build and test results](https://github.com/alexanderajohn/apkstart-international-windows/actions/runs/46568786647) · [Giới thiệu dự án bằng tiếng Việt](docs/PROJECT.vi.md)
 
-## Windows screenshots
+## Windows demo
 
-![ApkStart International on Windows showing Android Profiles, runtime checks, and backup controls](docs/images/international-windows-profiles.png)
+![Windows recording showing a sample APK in File Explorer and the ApkStart installation approval dialog](docs/images/windows-apk-approval.gif)
 
-The screenshot shows an [earlier packaged Windows build](docs/PROJECT.vi.md). Use a new test Profile when trying the public preview.
+The demo uses the public RC1 Portable build on Windows Server 2025. It opens a sample APK through the Windows file association, shows the package and Profile in the native dialog, and cancels the request. [Recording run](https://github.com/alexanderajohn/apkstart-international-windows/actions/runs/46588633578)
+
+![ApkStart International RC1 showing Android Profiles, runtime checks, and backup controls](docs/images/windows-rc1.png)
 
 ## Why this fork?
 

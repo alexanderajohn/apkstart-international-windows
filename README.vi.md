@@ -12,6 +12,14 @@ ApkStart International hướng tới trải nghiệm chạy ứng dụng Androi
 
 [Hướng dẫn tiếng Việt](docs/preview/TESTING.vi.md) · [English](docs/preview/TESTING.en.md) · [简体中文](docs/preview/TESTING.zh-CN.md) · [Báo lỗi](https://github.com/alexanderajohn/apkstart-international-windows/issues/new?template=bug-report.yml)
 
+## Demo trên Windows
+
+![GIF mở APK mẫu qua liên kết tệp Windows và xem hộp thoại xác nhận của ApkStart](docs/images/windows-apk-approval.gif)
+
+GIF ghi lại bản Portable RC1 trên Windows Server 2025. Hộp thoại hiển thị tên gói và Profile trước khi người thử bấm **Cancel**. [Lượt ghi hình trên Windows CI](https://github.com/alexanderajohn/apkstart-international-windows/actions/runs/46588633578)
+
+![Ảnh giao diện RC1 với Android Profiles, kiểm tra runtime và trung tâm sao lưu](docs/images/windows-rc1.png)
+
 ## SmartCheck trước khi cài
 
 Chọn hoặc kéo APK vào giao diện để xem yêu cầu Android, kiến trúc CPU, quyền và SHA-256. Với bộ APKS/XAPK được hỗ trợ, SmartCheck đọc cả APK cơ sở lẫn các APK thành phần. Dấu hiệu chữ ký trong bản xem trước chưa xác nhận danh tính nhà phát triển. Khi mở APK từ Explorer hoặc dòng lệnh, hộp thoại Windows yêu cầu xác nhận trước khi cài vào Profile đã chọn.
