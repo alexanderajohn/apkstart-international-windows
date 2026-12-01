@@ -7,3 +7,9 @@ https://alexanderajohn.github.io/apkstart-international-windows/zh-cn/guide/
 https://alexanderajohn.github.io/apkstart-international-windows/compatibility/
 https://alexanderajohn.github.io/apkstart-international-windows/vi/tuong-thich/
 https://alexanderajohn.github.io/apkstart-international-windows/zh-cn/compatibility/
+https://alexanderajohn.github.io/apkstart-international-windows/troubleshooting/
+https://alexanderajohn.github.io/apkstart-international-windows/backup-migration/
+https://alexanderajohn.github.io/apkstart-international-windows/vi/sua-loi/
+https://alexanderajohn.github.io/apkstart-international-windows/vi/sao-luu-di-chuyen/
+https://alexanderajohn.github.io/apkstart-international-windows/zh-cn/troubleshooting/
+https://alexanderajohn.github.io/apkstart-international-windows/zh-cn/backup-migration/
