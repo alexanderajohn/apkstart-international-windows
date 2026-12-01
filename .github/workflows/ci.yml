@@ -72,7 +72,7 @@ jobs:
 
   preview:
     name: Build Windows developer preview (no Android runtime)
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/feature/international-foundation'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/international-foundation'
     needs: test
     runs-on: windows-latest
     timeout-minutes: 35
@@ -201,7 +201,7 @@ jobs:
           if ($p.ExitCode -ne 1 -or !$entry -or (Test-Path -LiteralPath $shot)) {
             throw 'Packaged smoke did not report the missing fixture correctly'
           }
-      - name: Open signed APK from the Windows shell and cancel native approval
+      - name: Open a synthetic APK from the Windows shell and cancel native approval
         shell: powershell
         env:
           ASI_RUNNER_KIND: ${{ runner.environment }}
@@ -222,12 +222,13 @@ jobs:
           node scripts/asi/candidate-files.cjs verify $portable candidate-files.json $env:HEAD_REVISION
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
       - name: Resolve verified Pass 27 Setup for upgrade and rollback
+        if: github.repository == 'alexanderajohn/apkstart-international'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ./scripts/asi/previous-setup.ps1 -Revision 'c6fb2268bb03681a349a6d8bb788431d002a190c'
-      - name: Install, upgrade, roll back and uninstall with a disposable Profile
+      - name: Smoke-test Setup with a disposable Profile
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         shell: pwsh

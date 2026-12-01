@@ -1006,8 +1006,9 @@ const { AdbClient, friendlyInstallError, friendlyLaunchError } = require('../src
     assert(/locale:\s*'en-US'/.test(storeJs), 'International fork defaults Android guest locale to English');
     assert(/chineseIme:\s*false/.test(storeJs), 'International fork must not silently enable Chinese IME');
 
-    // 输入法：随包带 APK、开机装好并启用
-    assert(fs.existsSync(path.join(root, 'assets', 'PinyinIME.apk')), '缺少 PinyinIME.apk');
+    // 输入法：源码压缩包不包含可选 APK，运行时仍需正确处理这一资源。
+    assert(/'assets', 'PinyinIME\.apk'/.test(engJs), 'prepare() 需要检查可选拼音输入法资源路径');
+    assert(/!apkPath \|\| !fs\.existsSync\(apkPath\)/.test(adbJs), '缺少输入法 APK 时应安全返回');
     assert(/ensureChineseIme/.test(adbJs), 'adb 需要 ensureChineseIme');
     assert(/com\.android\.inputmethod\.pinyin/.test(adbJs), '要用谷歌拼音输入法');
     assert(/ime enable/.test(adbJs) && /default_input_method/.test(adbJs), '要启用并设为默认');

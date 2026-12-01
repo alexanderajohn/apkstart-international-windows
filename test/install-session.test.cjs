@@ -61,23 +61,22 @@ test('loss of guest ownership blocks commit and cleanup on an unknown guest', as
   assert.equal(cmds.length,1);
 });
 
-test('host approval stages the imported binary Android manifest and the exact IME bytes',async()=>{
-  const file=require('node:path').join(__dirname,'../assets/PinyinIME.apk');
-  const {prepareInstall}=require('../src/core/apk-install-guard');
-  const {withApprovedCopy}=require('../src/core/install-staging');
-  const approved=await prepareInstall(file,'default');
-  assert.equal(approved.package,'com.android.inputmethod.pinyin');
-  assert.equal(approved.sha256,'9cc5fd7c39b4f9e02739d5a0d7be34caa893fe7634b543ee3ffecd949f11b1a6');
+test('host approval stages the binary Android manifest and the exact APK bytes', () => fixture(async approved => {
+  const bytes = await fs.readFile(approved.path);
+  const sha256 = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+  assert.equal(approved.package, 'com.example.test');
+  assert.equal(approved.sha256, sha256);
   let copy;
-  await withApprovedCopy(approved,'default',stage=>{
-    copy=stage.path;
-    assert.notEqual(copy,file);
-    assert.equal(stage.version,'1.0.0');
-    assert.equal(stage.bytes,1668276);
-    assert.equal(stage.sha256,approved.sha256);
+  await withApprovedCopy(approved, 'default', async staged => {
+    copy = staged.path;
+    assert.notEqual(copy, approved.path);
+    assert.equal(staged.version, '1.2.3');
+    assert.equal(staged.bytes, bytes.length);
+    assert.equal(staged.sha256, sha256);
+    assert.deepEqual(await fs.readFile(copy), bytes);
   });
-  assert.equal(require('node:fs').existsSync(copy),false);
-});
+  await assert.rejects(fs.stat(copy), { code: 'ENOENT' });
+}));
 
 test('Windows adb receives text-safe input and Android recovers the approved bytes', async () => {
   const {createHash} = require('node:crypto');

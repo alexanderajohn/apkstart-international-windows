@@ -284,8 +284,11 @@ console.log(id);
         Save-DesktopPhase 'Observed installed Android Activity in the foreground'
         Write-Output "LIVE_DESKTOP_INSTALL_LAUNCH_OK $profileId $($owner.serial) $($report.activity)"
     } else {
-        Open-Apk 'APK first launch.apk' 'assets/PinyinIME.apk' 'com.android.inputmethod.pinyin' 'default' 'Cancel'
-        Open-Apk 'APK secondary launch.apk' 'assets/PinyinIME.apk' 'com.android.inputmethod.pinyin' 'default' 'Cancel'
+        $approvalApk = Join-Path $root 'approval-fixture.apk'
+        node -e "require('node:fs').writeFileSync(process.argv[1],require('./test/lib/make-apk').buildApkBytes({abis:['x86_64']}))" $approvalApk
+        if ($LASTEXITCODE -ne 0) {throw 'Could not generate the APK approval fixture'}
+        Open-Apk 'APK first launch.apk' $approvalApk 'com.example.test' 'default' 'Cancel'
+        Open-Apk 'APK secondary launch.apk' $approvalApk 'com.example.test' 'default' 'Cancel'
         foreach ($language in @(
             @{Code='vi'; Button='Hủy'; Profile='Hồ sơ'; Package='Mã gói'},
             @{Code='zh-CN'; Button='取消'; Profile='配置文件'; Package='包名'}
@@ -293,7 +296,7 @@ console.log(id);
             $env:ASI_TEST_LOCALE = $language.Code
             node -e "require('./src/core/store').saveSettings({uiLocale:process.env.ASI_TEST_LOCALE})"
             if ($LASTEXITCODE -ne 0) {throw 'Could not set the disposable UI language'}
-            Open-Apk ('APK ' + $language.Code + '.apk') 'assets/PinyinIME.apk' 'com.android.inputmethod.pinyin' 'default' $language.Button $language.Profile $language.Package
+            Open-Apk ('APK ' + $language.Code + '.apk') $approvalApk 'com.example.test' 'default' $language.Button $language.Profile $language.Package
         }
     }
     Unregister-App
