@@ -1,0 +1,130 @@
+# Only run on a fresh disposable GitHub-hosted Windows runner.
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$Package)
+$ErrorActionPreference='Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:ASI_RUNNER_KIND -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Disposable hosted Windows runner required' }
+$identity=Get-Content -Raw build/store-identity.json | ConvertFrom-Json
+$pfn='ApkStartInternational.ApkStartInternational_d8dbpa8ww8fg2'
+$original=(Resolve-Path -LiteralPath $Package).Path
+$originalHash=(Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash
+$root=Join-Path $env:RUNNER_TEMP ('asi-store-'+[guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $root | Out-Null
+$reportDir=Join-Path $env:RUNNER_TEMP 'store-install-evidence'
+New-Item -ItemType Directory -Path $reportDir -Force | Out-Null
+$report=[ordered]@{commit=$env:GITHUB_SHA;host=(Get-CimInstance Win32_OperatingSystem).Caption;unsignedHash=$originalHash;installed=$false;activated=$false;policyVerified=$false;uninstalled=$false;success=$false}
+function Save-Report { $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $reportDir 'install-evidence.json') -Encoding UTF8 }
+$localState=Join-Path $env:LOCALAPPDATA "Packages\$pfn\LocalState"
+$standalone=Join-Path $env:APPDATA 'apkstart-international'
+$standaloneWasPresent=Test-Path -LiteralPath $standalone
+if (Get-AppxPackage -Name $identity.name) { throw 'Package already installed; refusing to overwrite' }
+if (Test-Path -LiteralPath (Join-Path $localState 'data')) { throw 'Existing Store data; refusing to touch it' }
+$signed=Join-Path $root 'test-only.msix'
+Copy-Item -LiteralPath $original -Destination $signed
+$cert=$null
+$installed=$null
+$exe=$null
+try {
+    $sdkRoot=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Windows Kits\10\bin'
+    $sdk=Get-ChildItem -LiteralPath $sdkRoot -Directory | Where-Object {$_.Name -match '^\d+\.\d+\.\d+\.\d+$'} | Sort-Object {[version]$_.Name} -Descending | ForEach-Object { Join-Path $_.FullName 'x64\signtool.exe' } | Where-Object {Test-Path -LiteralPath $_} | Select-Object -First 1
+    if (!$sdk) { throw 'Windows SDK SignTool missing' }
+    $cert=New-SelfSignedCertificate -Type CodeSigningCert -Subject $identity.publisher -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\CurrentUser\My' -NotAfter (Get-Date).AddDays(1)
+    $cer=Join-Path $root 'public-test.cer'
+    Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+    Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
+    & $sdk sign /fd SHA256 /sha1 $cert.Thumbprint /s My $signed
+    if ($LASTEXITCODE -ne 0) {throw 'Local test package signing failed'}
+    & $sdk verify /pa /v $signed
+    if ($LASTEXITCODE -ne 0) {throw 'Local test package signature verification failed'}
+    Add-AppxPackage -Path $signed -ErrorAction Stop
+    $installed=Get-AppxPackage -Name $identity.name
+    if (!$installed -or $installed.PackageFamilyName -cne $pfn -or $installed.Architecture.ToString() -ne 'X64') {throw 'Actual installed package identity mismatch'}
+    $report.installed=$true
+    $report.packageFullName=$installed.PackageFullName
+    Save-Report
+    $exe=Join-Path $installed.InstallLocation 'app\ApkStart International.exe'
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+[ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAsiActivation {
+  [PreserveSig] int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string id, [MarshalAs(UnmanagedType.LPWStr)] string args, uint flags, out uint pid);
+}
+public static class AsiActivation {
+  public static uint Start(string id,string args) {
+    var type=Type.GetTypeFromCLSID(new Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C"));
+    var instance=Activator.CreateInstance(type);
+    try {
+      uint pid; Marshal.ThrowExceptionForHR(((IAsiActivation)instance).ActivateApplication(id,args,0,out pid)); return pid;
+    } finally {Marshal.ReleaseComObject(instance);}
+  }
+}
+'@
+    $png=Join-Path $reportDir 'installed-smoke.png'
+    $appPid=[AsiActivation]::Start("$pfn!ApkStartInternational", ('--smoke "'+$png+'" --settings --store-check --profiles --backup'))
+    $report.activationPid=$appPid
+    $report.activated=$true
+    Save-Report
+    $deadline=(Get-Date).AddMinutes(4)
+    $policyPath=$png+'.store.json'
+    while (!(Test-Path -LiteralPath (Join-Path $reportDir 'installed-smoke-backup.png')) -and (Get-Date) -lt $deadline) {Start-Sleep -Seconds 2}
+    if (!(Test-Path -LiteralPath $png) -or !(Test-Path -LiteralPath $policyPath)) {throw 'Actual installed UI/Store policy smoke did not produce evidence'}
+    foreach ($name in @('installed-smoke.png','installed-smoke-profiles.png','installed-smoke-backup.png')) {
+      $file=Join-Path $reportDir $name
+      if (!(Test-Path -LiteralPath $file) -or (Get-Item -LiteralPath $file).Length -lt 1024) {throw "Missing screenshot: $name"}
+    }
+    $policy=Get-Content -Raw -LiteralPath $policyPath | ConvertFrom-Json
+    if (!$policy.packaged -or !$policy.blocked -or !$policy.update -or !$policy.assoc -or !$policy.driver -or !$policy.uninstall -or $policy.dataDir -cne (Join-Path $localState 'data')) {throw 'Installed app policy/data path check failed'}
+    if (!$standaloneWasPresent -and (Test-Path -LiteralPath $standalone)) {throw 'Store app wrote standalone data'}
+    $report.policyVerified=$true
+    $report.policy=$policy
+    $deadline=(Get-Date).AddSeconds(120)
+    do {
+      $procs=@(Get-Process -Name 'ApkStart International' -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe})
+      if ($procs.Count) {Start-Sleep -Milliseconds 500}
+    } while ($procs.Count -and (Get-Date) -lt $deadline)
+    if ($procs.Count) {throw 'Installed app did not exit gracefully'}
+    $log=Join-Path $localState 'data\logs\app.log'
+    if (!(Test-Path -LiteralPath $log)) {throw 'Installed app log missing'}
+    Copy-Item -LiteralPath $log -Destination $reportDir
+    if (Select-String -LiteralPath $log -SimpleMatch 'Packaged smoke failed:' -Quiet) {throw 'Installed application reported a smoke failure'}
+    $report.profileAndBackupSmoke=$true
+    $profileIndex=Join-Path $localState 'data\profiles.json'
+    if (!(Test-Path -LiteralPath $profileIndex)) {throw 'Created Profile registry missing'}
+    $before=(Get-FileHash -LiteralPath $profileIndex -Algorithm SHA256).Hash
+    $restart=Join-Path $reportDir 'restart.png'
+    $null=[AsiActivation]::Start("$pfn!ApkStartInternational", ('--smoke "'+$restart+'" --store-check'))
+    $deadline=(Get-Date).AddMinutes(3)
+    while (!(Test-Path -LiteralPath $restart) -and (Get-Date) -lt $deadline) {Start-Sleep -Seconds 2}
+    if (!(Test-Path -LiteralPath $restart) -or !(Test-Path -LiteralPath ($restart+'.store.json'))) {throw 'Restart smoke failed'}
+    $deadline=(Get-Date).AddSeconds(60)
+    do {
+      $procs=@(Get-Process -Name 'ApkStart International' -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe})
+      if ($procs.Count) {Start-Sleep -Milliseconds 500}
+    } while ($procs.Count -and (Get-Date) -lt $deadline)
+    if ($procs.Count) {throw 'Restart did not exit gracefully'}
+    if ((Get-FileHash -LiteralPath $profileIndex -Algorithm SHA256).Hash -cne $before) {throw 'Profile registry changed during restart'}
+    $report.restartPreservedProfile=$true
+    Copy-Item -LiteralPath $log -Destination $reportDir -Force
+    if (Select-String -LiteralPath $log -SimpleMatch 'Packaged smoke failed:' -Quiet) {throw 'Restart reported a smoke failure'}
+    Remove-AppxPackage -Package $installed.PackageFullName -ErrorAction Stop
+    if (Get-AppxPackage -Name $identity.name) {throw 'Package remained registered after uninstall'}
+    $report.uninstalled=$true
+    if ((Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash -cne $originalHash) {throw 'Unsigned submission bytes changed during testing'}
+    $report.success=$true
+    Save-Report
+    Write-Output 'MSIX_INSTALL_ACTIVATE_POLICY_PROFILE_BACKUP_RESTART_UNINSTALL_OK'
+} catch {
+    $report.error=$_.Exception.Message
+    $log=Join-Path $localState 'data\logs\app.log'
+    if (Test-Path -LiteralPath $log) {Copy-Item -LiteralPath $log -Destination $reportDir -Force}
+    Save-Report
+    throw
+} finally {
+    if ($exe) {Get-Process -Name 'ApkStart International' -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe} | Stop-Process -Force -ErrorAction SilentlyContinue}
+    if ($installed -and (Get-AppxPackage -Name $identity.name)) {Remove-AppxPackage -Package $installed.PackageFullName -ErrorAction SilentlyContinue}
+    if ($cert) {
+      Remove-Item -LiteralPath "Cert:\LocalMachine\TrustedPeople\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
+    }
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+}

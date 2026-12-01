@@ -266,6 +266,7 @@ class Installer {
   }
 
   createShortcut(app) {
+    if (store.STORE_BUILD) throw Error('Store preview does not create per-APK shortcuts');
     const identity = shortcutIdentity(app.package,store.profiles.currentId());
     const { target, baseArgs } = this.shortcutTarget();
     const args = `${baseArgs ? baseArgs + ' ' : ''}${identity.args}`.trim();
@@ -321,6 +322,7 @@ class Installer {
 
   /** 补全缺失的快捷方式与图标：老版本只建了桌面那份，且 WebP 图标当时没转成功 */
   async ensureShortcuts() {
+    if (store.STORE_BUILD) return [];
     // Avoid rewriting Default's Start Menu and desktop links from a secondary profile.
     const profileId = store.profiles.currentId();
     const made = [];

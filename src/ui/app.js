@@ -944,6 +944,7 @@ function fillSettings(s) {
   $('setDeviceSharedDir').value = s.deviceSharedDir || '';
   const d = s.display || {};
   $('setAutoStart').checked = s.autoStart !== false;
+  for (const id of ['setAutoStart','setPrewarm','setAutoShortcut','setStartMenuShortcut','btnRebuildShortcuts']) if ($(id)) $(id).disabled = !!s.storeEdition;
   const eng = s.engine || {};
   if ($('setResourceMode')) $('setResourceMode').value = eng.resourceMode || 'balanced';
   if ($('setRenderSize')) $('setRenderSize').value = eng.renderSize || 'auto';
@@ -998,7 +999,9 @@ async function openSettings() {
   if (curVerEl && info.version) curVerEl.textContent = `v${info.version}`;
   const assoc = await api.assocStatus();
   const btn = $('btnAssoc');
-  btn.textContent = assoc.registered ? '已关联 · 点击取消' : '未关联 · 点击开启';
+  btn.disabled = !!assoc.managed;
+  if (assoc.managed) { btn.title = assoc.note || ''; }
+  btn.textContent = assoc.managed ? assoc.note : assoc.registered ? '已关联 · 点击取消' : '未关联 · 点击开启';
   btn.dataset.on = assoc.registered ? '1' : '0';
 
   api.doctorProfile().then((r) => {
@@ -1034,6 +1037,13 @@ function renderUpdate(info) {
   if (!info) return;
   if (info.current) cur.textContent = `v${info.current}`;
 
+  if (info.storeManaged) {
+    st.textContent = info.note;
+    showUpdateBtn(true);
+    btn.textContent = 'Microsoft Store';
+    if (bar) bar.hidden = true;
+    return;
+  }
   if (info.noPublishedRelease) {
     st.textContent = '项目尚未发布公开版本。';
     showUpdateBtn(true);
@@ -1628,6 +1638,7 @@ function bindSettings() {
 
   // 一键卸载 ApkStart 本体（取消 .apk 关联 + 启动卸载程序；便携版手动删除）
   $('btnUninstall').addEventListener('click', async () => {
+    if ((await api.getSettings()).storeEdition) { const r = await api.removeSelf(); window.alert(r.error); return; }
     const ok = window.confirm(window.ASI_I18N?.t("确定卸载 ApkStart？\n\n将取消 .apk 文件关联并移除程序。此操作不可撤销。") || "确定卸载 ApkStart？\n\n将取消 .apk 文件关联并移除程序。此操作不可撤销。");
     if (!ok) return;
     const btn = $('btnUninstall');

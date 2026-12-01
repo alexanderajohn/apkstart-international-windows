@@ -1118,6 +1118,7 @@ class Provisioner {
 
   /** 下载 AEHD 驱动（小文件）；安装需要管理员权限，交给引导流程 */
   async installAehd(onProgress = () => {}) {
+    if (store.STORE_BUILD) throw Error('Store edition uses Windows Hypervisor Platform; AEHD installation is disabled');
     const p = this.ensureDirs();
     await this.guardDisk('aehd', p.aehdDir);
     const zip = await verifiedSdkArchive('https://dl.google.com/android/repository/addon2-3.xml','extras;google;Android_Emulator_Hypervisor_Driver',p.tmp,onProgress);

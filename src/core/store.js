@@ -8,6 +8,7 @@ const path = require('path');
 const os = require('os');
 const { safeFilePart } = require('./pkgname');
 const { createRegistry } = require('./profiles');
+const storeEdition = require('./store-edition');
 
 /**
  * 是不是 Microsoft Store（MSIX / APPX）打包版？
@@ -28,7 +29,7 @@ const STORE_BUILD = (() => {
 })();
 
 const DATA_DIR = STORE_BUILD
-  ? path.join(os.homedir(), 'ApkStart International', 'data')
+  ? path.join(storeEdition.localState(process.env.LOCALAPPDATA || path.join(os.homedir(),'AppData','Local')), 'data')
   : path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'apkstart-international');
 const ICON_DIR = path.join(DATA_DIR, 'icons');
 const APK_DIR = path.join(DATA_DIR, 'apks');
@@ -148,7 +149,7 @@ const DEFAULT_SETTINGS = {
     // 想用 Gitee 作为更新源就在这里填一个只读 token；留空则只用 GitHub + 镜像。
     giteeToken: '',
   },
-  sharedDir: path.join(os.homedir(), 'ApkStartInternationalShared'),
+  sharedDir: STORE_BUILD ? path.join(path.dirname(DATA_DIR),'shared') : path.join(os.homedir(), 'ApkStartInternationalShared'),
   deviceSharedDir: '/sdcard/ApkStartShared',
   autoConnect: true,
   createShortcutOnInstall: true,
@@ -284,7 +285,7 @@ const store = {
     // 旧版本用 Android freeform 小窗，现在整个模拟器窗口就是应用窗口，
     // 应用必须铺满这块屏幕，否则会出现「窗口里再套一个小窗」。
     s.freeform = false;
-    return s;
+    return STORE_BUILD ? storeEdition.constrain(s) : s;
   },
 
   saveSettings(patch) {
@@ -300,7 +301,8 @@ const store = {
         }
       }
     }
-    const next = deepMerge(this.getSettings('default'), globalPatch);
+    let next = deepMerge(this.getSettings('default'), globalPatch);
+    if (STORE_BUILD) next = storeEdition.constrain(next);
     if (Object.keys(folders).length) next.profileShareFolders = folders;
     // 只改了「资源策略」时，把它翻译成具体的三个开关，避免两套配置各说各话
     if (patch && patch.engine && patch.engine.resourceMode) {

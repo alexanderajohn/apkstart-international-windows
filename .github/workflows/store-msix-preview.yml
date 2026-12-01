@@ -6,6 +6,9 @@ on:
       - 'build/store-identity.json'
       - 'build/msix-preview.cjs'
       - 'test/store-msix-preview.test.cjs'
+      - 'test/store-edition.test.cjs'
+      - 'src/**'
+      - 'scripts/asi/store-install-smoke.ps1'
       - '.github/workflows/store-msix-preview.yml'
   workflow_dispatch:
 permissions:
@@ -29,7 +32,9 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
       - name: Verify Store identity and payload exclusion tests
-        run: node --test test/store-msix-preview.test.cjs
+        run: node --test test/store-msix-preview.test.cjs test/store-edition.test.cjs
+      - name: Check JavaScript syntax
+        run: node --check src/main.js
       - name: Existing regression suite
         run: npm run test:international
       - name: Independent fork metadata checks
@@ -55,8 +60,23 @@ jobs:
           $id = Get-Content -Raw build/store-identity.json | ConvertFrom-Json
           if ($m.Package.Identity.Name -cne $id.name -or $m.Package.Identity.Publisher -cne $id.publisher -or $m.Package.Properties.PublisherDisplayName -cne $id.publisherDisplayName) { throw 'Partner Center identity mismatch' }
           "$((Get-FileHash -LiteralPath $p[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($p[0].Name)" | Set-Content -Encoding ascii "$out/SHA256SUMS.txt"
-          "Packaging candidate only; no install, signing, Android runtime validation or certification. Revision: $env:GITHUB_SHA" | Set-Content -Encoding utf8 "$out/DO-NOT-SUBMIT.txt"
+          "Packaging candidate only. Test signing/install evidence is separate; no public signing, Android runtime validation or certification. Revision: $env:GITHUB_SHA" | Set-Content -Encoding utf8 "$out/DO-NOT-SUBMIT.txt"
           'Store MSIX structure and extracted payload verified; do not submit or distribute as a certified release.' >> $env:GITHUB_STEP_SUMMARY
+      - name: Install, activate, verify Store policy, test profiles and uninstall actual MSIX
+        shell: powershell
+        env:
+          ASI_RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          $p = @(Get-ChildItem -LiteralPath 'dist/store-preview' -Filter '*.msix' -File)
+          if ($p.Count -ne 1) { throw 'Expected one MSIX' }
+          ./scripts/asi/store-install-smoke.ps1 -Package $p[0].FullName
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: Store-installed-test-evidence
+          path: ${{ runner.temp }}/store-install-evidence/
+          if-no-files-found: warn
+          retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ApkStart-International-Store-MSIX-Packaging-Preview

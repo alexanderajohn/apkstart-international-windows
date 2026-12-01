@@ -22,6 +22,8 @@ const ipcMain = {
 };
 
 const store = require('./core/store');
+const storeEdition = require('./core/store-edition');
+const storeMessage = (topic) => storeEdition.message(store.getSettings().uiLocale, topic);
 const { Runtime } = require('./core/engine');
 const { inspectRuntime } = require('./core/runtime-readiness');
 const { PerformanceMonitor } = require('./core/performance-monitor');
@@ -107,7 +109,11 @@ function relocateUserDataIfCrowded() {
     app.setPath('userData', target);
   } catch (_) { /* 放不进去就维持默认，不影响启动 */ }
 }
-relocateUserDataIfCrowded();
+if (store.STORE_BUILD) {
+  const target = path.join(store.DATA_DIR,'chromium');
+  fs.mkdirSync(target,{recursive:true});
+  app.setPath('userData',target);
+} else relocateUserDataIfCrowded();
 
 // 应用窗口把模拟器以 SetParent 方式嵌进来当子窗口。Chromium 默认用
 // DirectComposition 上半透明图层（Intermediate D3D Window /
@@ -326,7 +332,7 @@ async function decodeIcon(raw) {
 
 /** 开机自启：默认开启，不需要用户去设置里勾 */
 function applyAutoStart() {
-  if (!app.isPackaged) return; // 开发时不写注册表
+  if (store.STORE_BUILD || !app.isPackaged) return; // Store never changes Windows login items.
   const on = !!store.getSettings().autoStart;
   try {
     // 必须显式给 name，否则注册表里的启动项会叫 "electron.app.Electron"
@@ -360,7 +366,7 @@ function displaySettings() { return store.getSettings().display || {}; }
  */
 const APP_AUMID = 'ApkStartInternational.Desktop';
 function setAumid(id) {
-  try { app.setAppUserModelId(String(id || APP_AUMID).slice(0, 128)); } catch (_) { /* 非 Windows 或旧版本忽略 */ }
+  try { app.setAppUserModelId(store.STORE_BUILD ? storeEdition.FAMILY+'!ApkStartInternational' : String(id || APP_AUMID).slice(0, 128)); } catch (_) { /* 非 Windows 或旧版本忽略 */ }
 }
 
 /**
@@ -599,8 +605,24 @@ async function toggleDisplayMode() {
 
 /** 首次运行把 adb / emulator / 系统镜像一次装完，不再分 1~5 步 */
 let deploying = false;
+let storeConsentOpen = false;
+async function confirmStoreDownload() {
+  if (!store.STORE_BUILD) return true;
+  if (storeConsentOpen) return false;
+  storeConsentOpen = true;
+  try {
+    const [cancel,terms,proceed,message,detail] = storeMessage('download');
+    const result = await dialog.showMessageBox(mainWindow || undefined, {
+      type:'question',title:'ApkStart International',message,detail,buttons:[cancel,terms,proceed],defaultId:0,cancelId:0,noLink:true
+    });
+    if (result.response === 1) await shell.openExternal('https://developer.android.com/studio/terms');
+    return result.response === 2;
+  } finally { storeConsentOpen = false; }
+}
 async function autoDeploy({ force = false } = {}) {
-  if (backupBusy || deploying || !store.getSettings().autoDeploy) return { ok: false, error: 'skipped' };
+  if (backupBusy || deploying || (store.STORE_BUILD ? !force : !store.getSettings().autoDeploy)) return { ok: false, error: 'skipped' };
+  if (store.STORE_BUILD && !await confirmStoreDownload()) return {ok:false,canceled:true,error:'Download canceled'};
+  if (backupBusy || deploying) return {ok:false,error:'skipped'};
   // 下载失败冷却：以前只要 checkEnv() 还缺组件，每次启动 ApkStart 都会重新
   // 拉一遍 1.5GB 的运行时包，用户看到的就是「一直重复下载」。
   // 失败后记一个时间戳，30 分钟内不再自动重试；用户手动点「一键部署」时
@@ -851,6 +873,7 @@ function buildTray() {
         click: async () => {
           showWindow();
           send('ui:navigate', 'settings');
+          if (store.STORE_BUILD) { await shell.openExternal(storeEdition.STORE_URI); return; }
           const info = await updater.check().catch(() => null);
           if (info) { updateInfo = info; send('update:state', info); }
           if (info && info.hasUpdate && info.asset) {
@@ -1864,6 +1887,7 @@ function registerIpc() {
     })(),
     exe: process.execPath,
     packaged: app.isPackaged,
+    storeEdition: store.STORE_BUILD,
   }));
 
   // 启动方式（开机自启 / 双击打开）：欢迎卡据此决定是否自动弹出
@@ -1957,6 +1981,7 @@ function registerIpc() {
   ipcMain.handle('app:uninstall', (_e,pkg) => changePackage(pkg,'Uninstall'));
 
   ipcMain.handle('app:shortcut', async (_e, pkg) => {
+    if (store.STORE_BUILD) return {ok:false,managed:true,error:storeMessage('shortcuts')};
     const appRecord = store.getApp(pkg);
     if (!appRecord) throw new Error('应用不存在');
     const p = installer.createShortcut(appRecord);
@@ -2631,6 +2656,7 @@ function registerIpc() {
 
   ipcMain.handle('provision:installEmulator', async () => {
     try {
+      if (!await confirmStoreDownload()) return {ok:false,canceled:true,error:'Download canceled'};
       const r = await runtime.provisioner.installEmulator(
         (p) => send('provision:progress', { ...p, component: 'emulator' }),
       );
@@ -2642,6 +2668,7 @@ function registerIpc() {
 
   ipcMain.handle('provision:installSysimg', async () => {
     try {
+      if (!await confirmStoreDownload()) return {ok:false,canceled:true,error:'Download canceled'};
       const r = await runtime.provisioner.installSystemImage(
         (p) => send('provision:progress', { ...p, component: 'sysimg' }),
       );
@@ -2653,6 +2680,7 @@ function registerIpc() {
 
   ipcMain.handle('provision:installPlayImage', async () => {
     try {
+      if (!await confirmStoreDownload()) return {ok:false,canceled:true,error:'Download canceled'};
       const r = await runtime.provisioner.installPlayImage(
         (p) => send('provision:progress', { ...p, component: 'playimg' }),
       );
@@ -2664,6 +2692,7 @@ function registerIpc() {
 
   ipcMain.handle('provision:installAehd', async () => {
     try {
+      if (store.STORE_BUILD) return {ok:false,manual:true,error:storeMessage('driver')};
       const r = await runtime.provisioner.installAehd(
         (p) => send('provision:progress', { ...p, component: 'aehd' }),
       );
@@ -2676,6 +2705,7 @@ function registerIpc() {
   /** 提权安装 AEHD 驱动：弹出 UAC，用户确认后静默安装 */
   ipcMain.handle('provision:enableAccel', async () => {
     try {
+      if (store.STORE_BUILD) return {ok:false,manual:true,error:storeMessage('driver')};
       const p = runtime.provisioner.paths();
       const bat = path.join(p.aehdDir, 'silent_install.bat');
       if (!fs.existsSync(bat)) {
@@ -2720,25 +2750,7 @@ function registerIpc() {
       // 通常也拿不到管理员授权。所以这里只尝试 WHPX，拿不到就退回「手动开启」
       // 的引导 —— 以前的实现直接用 Start-Process -Verb RunAs，商店用户点了
       // 注定失败，横幅上的「未启用硬件加速」永远消不掉。
-      if (store.STORE_BUILD) {
-        const whpx = await enableWhpxFeatures();
-        runtime.provisioner.invalidateEnvCache?.();
-        if (whpx.ok) {
-          return {
-            ok: true, restartNeeded: true, steps: whpx.steps,
-            accel: await runtime.provisioner.emulatorAccel().catch(() => accel),
-            note: '已请求开启「Windows 虚拟机监控程序平台」，重启电脑后硬件加速才会生效',
-          };
-        }
-        return {
-          ok: false,
-          manual: true,
-          settingsUri: 'ms-settings:optionalfeatures',
-          steps: whpx.steps,
-          accel,
-          note: MSIX_ACCEL_HINT,
-        };
-      }
+      if (store.STORE_BUILD) return {ok:false,manual:true,settingsUri:'ms-settings:optionalfeatures',steps:[],accel,note:storeMessage('driver')};
 
       // ---------------- 安装版 / 便携版 ----------------
       // 先试 WHPX（系统自带，无需下载）；失败（用户点了否 / 系统不支持）再退 AEHD 驱动。
@@ -2788,6 +2800,7 @@ function registerIpc() {
 
   ipcMain.handle('provision:installAdb', async () => {
     try {
+      if (!await confirmStoreDownload()) return {ok:false,canceled:true,error:'Download canceled'};
       const r = await runtime.provisioner.installAdb((p) => send('provision:progress', { ...p, component: 'adb' }));
       return { ok: true, ...r };
     } catch (e) {
@@ -2876,6 +2889,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('assoc:status', () => {
+    if (store.STORE_BUILD) return {registered:false,managed:true,note:storeMessage('association')};
     // 冒烟/无 shell 环境：不探测注册表（reg.exe 可能被策略拦截）
     if (NO_SHELL_PROBE) return { registered: false, skipped: true };
     const { execFileSync } = require('child_process');
@@ -2888,6 +2902,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('assoc:register', () => {
+    if (store.STORE_BUILD) return {ok:false,managed:true,error:storeMessage('association')};
     const l = launcherInfo();
     const icoPath = path.join(store.ICON_DIR, 'apkstart.ico');
     if (!fs.existsSync(icoPath)) {
@@ -2902,7 +2917,7 @@ function registerIpc() {
     return assoc.registerAssociation(l.target, icoPath, l.args);
   });
 
-  ipcMain.handle('assoc:unregister', () => assoc.unregisterAssociation());
+  ipcMain.handle('assoc:unregister', () => store.STORE_BUILD ? {ok:false,managed:true,error:storeMessage('association')} : assoc.unregisterAssociation());
 
   ipcMain.handle('share:sync', async () => sharer.sync({ onLog: (m) => send('runtime:log', m) }));
   ipcMain.handle('share:open', async () => {
@@ -2924,6 +2939,7 @@ function registerIpc() {
    * 3) 便携版（旁加载 / 免安装）：没有 uninstaller.exe，返回提示让用户手动删除程序与数据目录
    */
   ipcMain.handle('app:removeSelf', async () => {
+    if (store.STORE_BUILD) return {ok:false,managed:true,error:storeMessage('uninstall')};
     try {
       try { await assoc.unregisterAssociation(); } catch (_) { /* 取消关联失败不影响卸载 */ }
       const exeDir = path.dirname(process.execPath);
@@ -3097,6 +3113,7 @@ function registerIpc() {
   // ---------------- 在线更新 ----------------
 
   ipcMain.handle('app:updateCheck', async (_e, opts = {}) => {
+    if (store.STORE_BUILD) return {ok:true,storeManaged:true,current:app.getVersion(),note:storeMessage('update')};
     try {
       // 用户主动点「检查更新」→ 跳过缓存，必定重新问一次两个源
       const info = await updater.check({ force: opts.force !== false });
@@ -3108,7 +3125,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('app:updateOpen', () => {
-    const target = Updater.repoUrl();
+    const target = store.STORE_BUILD ? storeEdition.STORE_URI : Updater.repoUrl();
     shell.openExternal(target).catch(() => {});
     return { ok: true, target };
   });
@@ -3205,7 +3222,7 @@ if (!gotLock) {
     });
     auditSigning = new AuditSigning({audit:recoveryAudit});
     // 启动即留一行痕迹：出问题时用户把 app.log 发过来就能看到版本与数据目录
-    appLog(`start v${app.getVersion()} data=${store.DATA_DIR} pid=${process.pid}`);
+    appLog(`start v${app.getVersion()} data=${store.DATA_DIR} pid=${process.pid} store=${store.STORE_BUILD}`);
 
     // ---- 开机动画窗口 ----
     // 仿抖音 DSH 风格：Logo 渐显 + 进度条 + 状态文字。
@@ -3610,6 +3627,22 @@ if (!gotLock) {
               }
               if (!verified) throw new Error('SmartCheck did not render local APK inspection');
               console.log('[smoke] SmartCheck visible with local SHA-256; no install triggered');
+            }
+            if (process.argv.includes('--store-check')) {
+              if (!store.STORE_BUILD || !process.windowsStore || !app.isPackaged) throw Error('Missing actual MSIX process identity');
+              const observed = await mainWindow.webContents.executeJavaScript(`(async()=>{
+                const a=window.apkstart;
+                const s=await a.getSettings();
+                const next=await a.setSettings({autoStart:true,autoDeploy:true,createShortcutOnInstall:true,createStartMenuShortcut:true,engine:{prewarm:true}});
+                const update=await a.updateCheck();
+                const assoc=await a.assocStatus();
+                const driver=await a.installAehd();
+                const uninstall=await a.removeSelf();
+                const info=await a.info();
+                return {before:s.storeEdition,blocked:!next.autoStart&&!next.autoDeploy&&!next.createShortcutOnInstall&&!next.createStartMenuShortcut&&!next.engine.prewarm,update:!!update.storeManaged,assoc:!!assoc.managed,driver:driver.ok===false,uninstall:uninstall.ok===false,dataDir:info.dataDir,packaged:info.storeEdition};
+              })()`);
+              if(!observed.before||!observed.blocked||!observed.update||!observed.assoc||!observed.driver||!observed.uninstall||!observed.packaged||observed.dataDir!==store.DATA_DIR) throw Error('Store policy smoke failed: '+JSON.stringify(observed));
+              fs.writeFileSync(out+'.store.json',JSON.stringify(observed,null,2));
             }
             // 窗口可能被遮挡导致拿到旧帧：强制重绘 + 连拍两帧取后一帧
             const snap = async (file) => {
