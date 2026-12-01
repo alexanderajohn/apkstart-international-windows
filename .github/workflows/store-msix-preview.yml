@@ -1,0 +1,71 @@
+name: Store MSIX packaging preview (not for submission)
+on:
+  push:
+    branches: [store-msix-preview]
+    paths:
+      - 'build/store-identity.json'
+      - 'build/msix-preview.cjs'
+      - 'test/store-msix-preview.test.cjs'
+      - '.github/workflows/store-msix-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: store-msix-preview-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    if: github.repository == 'alexanderajohn/apkstart-international-windows' && github.ref == 'refs/heads/store-msix-preview'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Verify Store identity and payload exclusion tests
+        run: node --test test/store-msix-preview.test.cjs
+      - name: Existing regression suite
+        run: npm run test:international
+      - name: Independent fork metadata checks
+        run: npm run audit:international
+      - name: Install pinned Electron and build launcher
+        shell: pwsh
+        run: |
+          npm exec --offline -- install-electron
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run pack
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/asi/check-windows-icon.ps1 -Executable 'dist/ApkStart-International-win64-portable/ApkStart International.exe'
+      - name: Package and unpack using Windows SDK with validation enabled
+        run: node build/msix-preview.cjs
+      - name: Record checksum and confirm manifest identity
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = 'dist/store-preview'
+          $p = @(Get-ChildItem -LiteralPath $out -Filter '*.msix' -File)
+          if ($p.Count -ne 1) { throw 'Expected exactly one preview package' }
+          [xml]$m = Get-Content -Raw -LiteralPath "$out/AppxManifest.xml"
+          $id = Get-Content -Raw build/store-identity.json | ConvertFrom-Json
+          if ($m.Package.Identity.Name -cne $id.name -or $m.Package.Identity.Publisher -cne $id.publisher -or $m.Package.Properties.PublisherDisplayName -cne $id.publisherDisplayName) { throw 'Partner Center identity mismatch' }
+          "$((Get-FileHash -LiteralPath $p[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($p[0].Name)" | Set-Content -Encoding ascii "$out/SHA256SUMS.txt"
+          "Packaging candidate only; no install, signing, Android runtime validation or certification. Revision: $env:GITHUB_SHA" | Set-Content -Encoding utf8 "$out/DO-NOT-SUBMIT.txt"
+          'Store MSIX structure and extracted payload verified; do not submit or distribute as a certified release.' >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ApkStart-International-Store-MSIX-Packaging-Preview
+          path: |
+            dist/store-preview/*.msix
+            dist/store-preview/AppxManifest.xml
+            dist/store-preview/candidate-files.json
+            dist/store-preview/SHA256SUMS.txt
+            dist/store-preview/DO-NOT-SUBMIT.txt
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

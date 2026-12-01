@@ -1,0 +1,22 @@
+# Microsoft Store readiness — packaging preview, do not submit
+
+Partner Center reservation observed 2026-12-01. Product ID: 9P786RN6MRDX.
+Identity is in [store-identity.json](../build/store-identity.json). The legacy disabled build/msix.js and upstream-specific Store instructions are not the International release procedure.
+
+This isolated branch creates a Windows x64 unsigned MSIX using MakeAppx with schema validation enabled. It builds the existing RC1 launcher without a bundled Android SDK, system image, Google Play components, drivers or APKs. The CI checks the extracted file inventory against the packaged launcher. It does not sign, install, provision a runtime, submit or publish anything. The package version 1.0.0.0 is a preliminary mapping from the prerelease, not a claim of stable 1.0.0. A future submission must have an appropriate increasing four-part Store version (fourth component zero).
+
+## Release blockers
+
+- Confirm redistribution and permitted use of each Android component, including whether official SDK downloads and emulator use are permitted for this product. MIT licensing of the launcher does not grant SDK/image redistribution rights. Do not bundle proprietary Google components without authorization. Review the official [Android SDK terms](https://developer.android.com/studio/terms).
+- Review the current [Microsoft Store policies](https://learn.microsoft.com/windows/apps/publish/store-policies), particularly secondary downloads, dependency disclosure, restricted capabilities, user consent, testability and clean uninstall. Obtain clarification about the runtime setup approach if needed.
+- Store runtime detection, default autostart/automatic provisioning, direct AEHD/elevation entry points, update controls, registry file associations, app activation and shortcuts still need hardening and testing. This package intentionally declares only runFullTrust and no startup or file association extension; existing app code has not been adapted. Do not imply Store Explorer activation works yet.
+- Confirm writable Profile/runtime paths and isolation from Setup/Portable data. Do not reuse or alter a real user's Profiles during tests. Test clean install, start, consent-based runtime setup, APK launch, restart, Profile switching, backups, upgrade, uninstall and data retention on supported Windows machines with WHPX. Review Windows App Certification Kit results.
+- Finish Store-specific localized privacy and dependency notices, screenshots, metadata, IARC ratings and certification notes after functionality and licensing have been verified. The RC1 privacy document describes Setup/Portable, not the untested Store variant.
+- A package passing MakeAppx is not certification. Unsigned packages with the reserved identity are not normal sideload installers. For testing use a disposable Windows environment and a correctly scoped development certificate if needed, never distribute that certificate or alter user trust stores.
+- Microsoft signs the final MSIX for Store distribution after certification. This does not sign the GitHub/SourceForge EXEs.
+
+## Build evidence
+
+The new Store MSIX packaging preview workflow runs on the store-msix-preview branch. Download the preview artifact only for controlled engineering validation. Check SHA256SUMS.txt and the exact commit in candidate-files.json. Do not upload the package to the submission until all release blockers have been addressed.
+
+Official references: [MSIX package requirements](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/package-version-numbering), [application capability declarations](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/app-capability-declarations), [Microsoft code signing options](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options).
