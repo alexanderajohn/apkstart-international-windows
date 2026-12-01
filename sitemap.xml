@@ -1,9 +1,21 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
-  <url><loc>https://alexanderajohn.github.io/apkstart-international-windows/</loc><xhtml:link rel="alternate" hreflang="en" href="https://alexanderajohn.github.io/apkstart-international-windows/"/><xhtml:link rel="alternate" hreflang="vi" href="https://alexanderajohn.github.io/apkstart-international-windows/vi/"/><xhtml:link rel="alternate" hreflang="zh-Hans" href="https://alexanderajohn.github.io/apkstart-international-windows/zh-cn/"/><xhtml:link rel="alternate" hreflang="x-default" href="https://alexanderajohn.github.io/apkstart-international-windows/"/></url>
-  <url><loc>https://alexanderajohn.github.io/apkstart-international-windows/guide/</loc><xhtml:link rel="alternate" hreflang="en" href="https://alexanderajohn.github.io/apkstart-international-windows/guide/"/><xhtml:link rel="alternate" hreflang="vi" href="https://alexanderajohn.github.io/apkstart-international-windows/vi/huong-dan/"/><xhtml:link rel="alternate" hreflang="zh-Hans" href="https://alexanderajohn.github.io/apkstart-international-windows/zh-cn/guide/"/><xhtml:link rel="alternate" hreflang="x-default" href="https://alexanderajohn.github.io/apkstart-international-windows/guide/"/></url>
-  <url><loc>https://alexanderajohn.github.io/apkstart-international-windows/vi/</loc><xhtml:link rel="alternate" hreflang="en" href="https://alexanderajohn.github.io/apkstart-international-windows/"/><xhtml:link rel="alternate" hreflang="vi" href="https://alexanderajohn.github.io/apkstart-international-windows/vi/"/><xhtml:link rel="alternate" hreflang="zh-Hans" href="https://alexanderajohn.github.io/apkstart-international-windows/zh-cn/"/><xhtml:link rel="alternate" hreflang="x-default" href="https://alexanderajohn.github.io/apkstart-international-windows/"/></url>
-  <url><loc>https://alexanderajohn.github.io/apkstart-international-windows/vi/huong-dan/</loc><xhtml:link rel="alternate" hreflang="en" href="https://alexanderajohn.github.io/apkstart-international-windows/guide/"/><xhtml:link rel="alternate" hreflang="vi" href="https://alexanderajohn.github.io/apkstart-international-windows/vi/huong-dan/"/><xhtml:link rel="alternate" hreflang="zh-Hans" href="https://alexanderajohn.github.io/apkstart-international-windows/zh-cn/guide/"/><xhtml:link rel="alternate" hreflang="x-default" href="https://alexanderajohn.github.io/apkstart-international-windows/guide/"/></url>
-  <url><loc>https://alexanderajohn.github.io/apkstart-international-windows/zh-cn/</loc><xhtml:link rel="alternate" hreflang="en" href="https://alexanderajohn.github.io/apkstart-international-windows/"/><xhtml:link rel="alternate" hreflang="vi" href="https://alexanderajohn.github.io/apkstart-international-windows/vi/"/><xhtml:link rel="alternate" hreflang="zh-Hans" href="https://alexanderajohn.github.io/apkstart-international-windows/zh-cn/"/><xhtml:link rel="alternate" hreflang="x-default" href="https://alexanderajohn.github.io/apkstart-international-windows/"/></url>
-  <url><loc>https://alexanderajohn.github.io/apkstart-international-windows/zh-cn/guide/</loc><xhtml:link rel="alternate" hreflang="en" href="https://alexanderajohn.github.io/apkstart-international-windows/guide/"/><xhtml:link rel="alternate" hreflang="vi" href="https://alexanderajohn.github.io/apkstart-international-windows/vi/huong-dan/"/><xhtml:link rel="alternate" hreflang="zh-Hans" href="https://alexanderajohn.github.io/apkstart-international-windows/zh-cn/guide/"/><xhtml:link rel="alternate" hreflang="x-default" href="https://alexanderajohn.github.io/apkstart-international-windows/guide/"/></url>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://alexanderajohn.github.io/apkstart-international-windows/</loc>
+  </url>
+  <url>
+    <loc>https://alexanderajohn.github.io/apkstart-international-windows/guide/</loc>
+  </url>
+  <url>
+    <loc>https://alexanderajohn.github.io/apkstart-international-windows/vi/</loc>
+  </url>
+  <url>
+    <loc>https://alexanderajohn.github.io/apkstart-international-windows/vi/huong-dan/</loc>
+  </url>
+  <url>
+    <loc>https://alexanderajohn.github.io/apkstart-international-windows/zh-cn/</loc>
+  </url>
+  <url>
+    <loc>https://alexanderajohn.github.io/apkstart-international-windows/zh-cn/guide/</loc>
+  </url>
 </urlset>
