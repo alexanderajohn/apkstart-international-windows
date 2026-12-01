@@ -143,9 +143,30 @@ function Assert-WindowState([IntPtr]$Handle, [bool]$Minimized, [bool]$Maximized)
     } until ([datetime]::UtcNow -ge $deadline)
     throw "Window state did not reach minimized=$Minimized maximized=$Maximized"
 }
+function Save-DemoFrame([string]$Phase) {
+    Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $bitmap = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    try {
+        $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+        $number = @(Get-ChildItem -LiteralPath $env:ASI_DEMO_FRAMES -Filter '*.png').Count
+        $file = Join-Path $env:ASI_DEMO_FRAMES ('{0:d3}-{1}.png' -f $number, $Phase)
+        $bitmap.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+        $graphics.Dispose()
+        $bitmap.Dispose()
+    }
+}
 function Open-Apk([string]$Name, [string]$Source, [string]$Package, [string]$ProfileId, [string]$Button, [string]$ProfileField='Profile', [string]$PackageField='Package') {
     $apk = Join-Path $root $Name
     Copy-Item -LiteralPath $Source -Destination $apk
+    $captureDemo = $env:ASI_DEMO_FRAMES -and $Name -eq 'APK first launch.apk'
+    if ($captureDemo) {
+        Start-Process explorer.exe -ArgumentList ('/select,"' + $apk + '"')
+        Start-Sleep -Milliseconds 1500
+        Save-DemoFrame 'explorer'
+    }
     $sha = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
     # Use ShellExecute on the APK itself, with the same file association used by Explorer.
     $start = New-Object Diagnostics.ProcessStartInfo
@@ -156,6 +177,7 @@ function Open-Apk([string]$Name, [string]$Source, [string]$Package, [string]$Pro
     do {
         Start-Sleep -Milliseconds 400
         $dialog = Find-Approval $sha $ProfileId $ProfileField
+        if ($captureDemo -and !$dialog) { Save-DemoFrame 'opening' }
     } until ($null -ne $dialog -or [datetime]::UtcNow -ge $deadline)
     if (!$dialog) {
         Get-Item -LiteralPath 'HKCU:\Software\Classes\ApkStartInternational.apk\shell\open\command' | ForEach-Object {Write-Host "Registered command $($_.GetValue(''))"}
@@ -171,10 +193,16 @@ function Open-Apk([string]$Name, [string]$Source, [string]$Package, [string]$Pro
     foreach ($needle in @($Name,$sha,($ProfileField + ': ' + $ProfileId),($PackageField + ': ' + $Package))) {
         if (!($dialog.Labels.Contains($needle))) {throw "Native approval did not identify $needle"}
     }
+    if ($captureDemo) {
+        Save-DemoFrame 'approval'
+        Start-Sleep -Milliseconds 450
+        Save-DemoFrame 'approval'
+    }
     if (![ShellWindowState]::Click($dialog.Handle,$Button)) {throw "Could not activate $Button in the identified approval dialog"}
     $deadline = [datetime]::UtcNow.AddSeconds(10)
     while ([ShellWindowState]::IsWindow($dialog.Handle) -and [datetime]::UtcNow -lt $deadline) {Start-Sleep -Milliseconds 200}
     if ([ShellWindowState]::IsWindow($dialog.Handle)) {throw 'Native APK dialog remained open after selecting the button'}
+    if ($captureDemo) { Save-DemoFrame 'cancelled' }
     if ((Get-Process -Id $dialog.ProcessId -ErrorAction SilentlyContinue).Path -ne $exe) {throw 'Packaged app exited after closing its APK dialog'}
     if ($Button -in @('Cancel','Hủy','取消')) {
         node -e "if(require('./src/core/store').getApps().length) process.exit(1)"
