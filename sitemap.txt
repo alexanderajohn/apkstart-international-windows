@@ -4,3 +4,6 @@ https://alexanderajohn.github.io/apkstart-international-windows/vi/
 https://alexanderajohn.github.io/apkstart-international-windows/vi/huong-dan/
 https://alexanderajohn.github.io/apkstart-international-windows/zh-cn/
 https://alexanderajohn.github.io/apkstart-international-windows/zh-cn/guide/
+https://alexanderajohn.github.io/apkstart-international-windows/compatibility/
+https://alexanderajohn.github.io/apkstart-international-windows/vi/tuong-thich/
+https://alexanderajohn.github.io/apkstart-international-windows/zh-cn/compatibility/
