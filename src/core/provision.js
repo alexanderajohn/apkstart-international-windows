@@ -10,6 +10,7 @@ const path = require('path');
 const zlib = require('zlib');
 const { spawn, execFile } = require('child_process');
 const store = require('./store');
+const {assertAcquisition,runtimeAcquisitionApproved} = require('./store-edition');
 const doctor = require('./doctor');
 const { download, downloadAny, downloadAnyParallel, downloadMulti, head, discardPartial } = require('./download');
 const { ZipArchive, ZipFile, resolveZipEntry } = require('./zip');
@@ -501,6 +502,7 @@ class Provisioner {
   // ---------------- adb ----------------
 
   async installAdb(onProgress = () => {}) {
+    assertAcquisition(store.STORE_BUILD,store.getSettings().uiLocale);
     const p = this.ensureDirs();
     await this.guardDisk('adb', p.root);
     const zipPath = await verifiedSdkArchive(SOURCES.sdkIndex,'platform-tools',p.tmp,onProgress);
@@ -989,6 +991,7 @@ class Provisioner {
 
   /** 下载并安装 emulator（zip 顶层就是 emulator/，直接解到 SDK root） */
   async installEmulator(onProgress = () => {}) {
+    assertAcquisition(store.STORE_BUILD,store.getSettings().uiLocale);
     const p = this.ensureDirs();
     await this.guardDisk('emulator', p.root);
     const zip = await verifiedSdkArchive(SOURCES.sdkIndex,'emulator',p.tmp,onProgress);
@@ -1008,6 +1011,7 @@ class Provisioner {
   /** emulator 要求 SDK root 下有 platform-tools 目录，否则直接 FATAL */
   ensurePlatformTools() {
     const p = this.paths();
+    if (store.STORE_BUILD) return fs.existsSync(p.adbExe);
     fs.mkdirSync(p.adbDir, { recursive: true });
     if (fs.existsSync(p.adbExe)) return true;
     const src = [
@@ -1033,6 +1037,7 @@ class Provisioner {
 
   /** 只下载一份通用基础镜像（Android 14 Play x86_64），不再有「普通/兼容」两套 */
   async installSystemImage(onProgress = () => {}) {
+    assertAcquisition(store.STORE_BUILD,store.getSettings().uiLocale);
     if (this.playImageInfo().ok) return this.playImageInfo();
     return this.installPlayImage(onProgress);
   }
@@ -1090,6 +1095,7 @@ class Provisioner {
 
   /** 下载并安装 ARM 兼容镜像（Google Play 版，约 1.5GB） */
   async installPlayImage(onProgress = () => {}) {
+    assertAcquisition(store.STORE_BUILD,store.getSettings().uiLocale);
     const p = this.ensureDirs();
     await this.guardDisk('playimg', p.sysImgRoot);
     const zip = await verifiedSdkArchive(SOURCES.playImgIndex,'system-images;android-34;google_apis_playstore;x86_64',p.tmp,onProgress);
@@ -1230,6 +1236,7 @@ class Provisioner {
   // ---------------- 系统镜像可达性预检 ----------------
 
   async probeSources() {
+    if (store.STORE_BUILD && !runtimeAcquisitionApproved) return {blocked:true,adb:false,qemu:false,iso:false};
     const [adb, qemu, iso] = await Promise.all([
       head(SOURCES.adb[0]),
       head(SOURCES.qemuFallback[0]),

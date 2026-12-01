@@ -608,6 +608,7 @@ let deploying = false;
 let storeConsentOpen = false;
 async function confirmStoreDownload() {
   if (!store.STORE_BUILD) return true;
+  if (!storeEdition.runtimeAcquisitionApproved) return false;
   if (storeConsentOpen) return false;
   storeConsentOpen = true;
   try {
@@ -621,6 +622,7 @@ async function confirmStoreDownload() {
 }
 async function autoDeploy({ force = false } = {}) {
   if (backupBusy || deploying || (store.STORE_BUILD ? !force : !store.getSettings().autoDeploy)) return { ok: false, error: 'skipped' };
+  if (store.STORE_BUILD && !storeEdition.runtimeAcquisitionApproved) return {ok:false,licenseBlocked:true,error:storeEdition.acquisitionNotice(store.getSettings().uiLocale)};
   if (store.STORE_BUILD && !await confirmStoreDownload()) return {ok:false,canceled:true,error:'Download canceled'};
   if (backupBusy || deploying) return {ok:false,error:'skipped'};
   // 下载失败冷却：以前只要 checkEnv() 还缺组件，每次启动 ApkStart 都会重新
@@ -1888,6 +1890,8 @@ function registerIpc() {
     exe: process.execPath,
     packaged: app.isPackaged,
     storeEdition: store.STORE_BUILD,
+    runtimeAcquisitionApproved: !store.STORE_BUILD || storeEdition.runtimeAcquisitionApproved,
+    runtimeNotice: store.STORE_BUILD ? storeEdition.acquisitionNotice(store.getSettings().uiLocale) : '',
   }));
 
   // 启动方式（开机自启 / 双击打开）：欢迎卡据此决定是否自动弹出
@@ -2426,6 +2430,7 @@ function registerIpc() {
     return { ok: doctor.vcRedistOk(), path: vcRedistInstaller() };
   });
   ipcMain.handle('runtime:installVcRedist', async () => {
+    if (store.STORE_BUILD) return {ok:false,reason:'no-installer',error:'Use the official Microsoft prerequisite installer separately.'};
     const file = vcRedistInstaller();
     if (!file) return { ok: false, reason: 'no-installer' };
     const { spawn } = require('child_process');
@@ -2656,6 +2661,7 @@ function registerIpc() {
 
   ipcMain.handle('provision:installEmulator', async () => {
     try {
+      if (store.STORE_BUILD && !storeEdition.runtimeAcquisitionApproved) return {ok:false,licenseBlocked:true,error:storeEdition.acquisitionNotice(store.getSettings().uiLocale)};
       if (!await confirmStoreDownload()) return {ok:false,canceled:true,error:'Download canceled'};
       const r = await runtime.provisioner.installEmulator(
         (p) => send('provision:progress', { ...p, component: 'emulator' }),
@@ -2668,6 +2674,7 @@ function registerIpc() {
 
   ipcMain.handle('provision:installSysimg', async () => {
     try {
+      if (store.STORE_BUILD && !storeEdition.runtimeAcquisitionApproved) return {ok:false,licenseBlocked:true,error:storeEdition.acquisitionNotice(store.getSettings().uiLocale)};
       if (!await confirmStoreDownload()) return {ok:false,canceled:true,error:'Download canceled'};
       const r = await runtime.provisioner.installSystemImage(
         (p) => send('provision:progress', { ...p, component: 'sysimg' }),
@@ -2680,6 +2687,7 @@ function registerIpc() {
 
   ipcMain.handle('provision:installPlayImage', async () => {
     try {
+      if (store.STORE_BUILD && !storeEdition.runtimeAcquisitionApproved) return {ok:false,licenseBlocked:true,error:storeEdition.acquisitionNotice(store.getSettings().uiLocale)};
       if (!await confirmStoreDownload()) return {ok:false,canceled:true,error:'Download canceled'};
       const r = await runtime.provisioner.installPlayImage(
         (p) => send('provision:progress', { ...p, component: 'playimg' }),
@@ -2800,6 +2808,7 @@ function registerIpc() {
 
   ipcMain.handle('provision:installAdb', async () => {
     try {
+      if (store.STORE_BUILD && !storeEdition.runtimeAcquisitionApproved) return {ok:false,licenseBlocked:true,error:storeEdition.acquisitionNotice(store.getSettings().uiLocale)};
       if (!await confirmStoreDownload()) return {ok:false,canceled:true,error:'Download canceled'};
       const r = await runtime.provisioner.installAdb((p) => send('provision:progress', { ...p, component: 'adb' }));
       return { ok: true, ...r };
@@ -3639,9 +3648,10 @@ if (!gotLock) {
                 const driver=await a.installAehd();
                 const uninstall=await a.removeSelf();
                 const info=await a.info();
-                return {before:s.storeEdition,blocked:!next.autoStart&&!next.autoDeploy&&!next.createShortcutOnInstall&&!next.createStartMenuShortcut&&!next.engine.prewarm,update:!!update.storeManaged,assoc:!!assoc.managed,driver:driver.ok===false,uninstall:uninstall.ok===false,dataDir:info.dataDir,packaged:info.storeEdition};
+                const blocked=await Promise.all([a.installAdb(),a.installEmulator(),a.installSysimg(),a.installPlayImage(),a.autoDeploy({force:true})]);
+                return {licenseBlocked:blocked.every(v=>v&&v.ok===false&&v.licenseBlocked===true)&&info.runtimeAcquisitionApproved===false,before:s.storeEdition,blocked:!next.autoStart&&!next.autoDeploy&&!next.createShortcutOnInstall&&!next.createStartMenuShortcut&&!next.engine.prewarm,update:!!update.storeManaged,assoc:!!assoc.managed,driver:driver.ok===false,uninstall:uninstall.ok===false,dataDir:info.dataDir,packaged:info.storeEdition};
               })()`);
-              if(!observed.before||!observed.blocked||!observed.update||!observed.assoc||!observed.driver||!observed.uninstall||!observed.packaged||observed.dataDir!==store.DATA_DIR) throw Error('Store policy smoke failed: '+JSON.stringify(observed));
+              if(!observed.licenseBlocked||!observed.before||!observed.blocked||!observed.update||!observed.assoc||!observed.driver||!observed.uninstall||!observed.packaged||observed.dataDir!==store.DATA_DIR) throw Error('Store policy smoke failed: '+JSON.stringify(observed));
               fs.writeFileSync(out+'.store.json',JSON.stringify(observed,null,2));
             }
             // 窗口可能被遮挡导致拿到旧帧：强制重绘 + 连拍两帧取后一帧

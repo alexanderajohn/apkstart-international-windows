@@ -30,3 +30,7 @@ Store edition data lives in %LOCALAPPDATA%\\Packages\\ApkStartInternational.ApkS
 ## Real guest validation job
 
 The separate Store guest workflow is an attempted end-to-end developer test using an already provisioned Google SDK on a disposable hosted runner. It builds the actual MSIX, uses a temporary local signing certificate, installs and activates by the reserved AUMID, creates a fresh secondary Store Profile, verifies an upstream signed API Demos APK, invokes the native approval, verifies the selected AVD and package via ADB, then launches and checks both the visible embedded window and foreground Android Activity. Only evidence is uploaded. It does not certify the consumer runtime download flow or license, native Explorer associations, real Windows 10/11 compatibility, or Microsoft Store approval. A failed or incomplete workflow is not a pass.
+
+## Release gate update — 2026-12-02
+
+See [release gate](STORE_RELEASE_GATE.md), [Store privacy policy](STORE_PRIVACY.md) and [developer setup](STORE_RUNTIME_SETUP.md). Licensing remains unresolved; Store in-app SDK downloads are disabled by a source-level gate. The separate developer acquisition test exercises the same archive verifier against official metadata on the disposable development runner (not a consumer permission). A new WACK job requests the actual full XML report; absence or failure is not certification. Keep preview warning and do not submit.

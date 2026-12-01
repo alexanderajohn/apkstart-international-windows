@@ -1,6 +1,6 @@
 # Only run on a fresh disposable GitHub-hosted Windows runner.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Package)
+param([Parameter(Mandatory)][string]$Package,[switch]$RunWack)
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:ASI_RUNNER_KIND -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Disposable hosted Windows runner required' }
 $identity=Get-Content -Raw build/store-identity.json | ConvertFrom-Json
@@ -106,6 +106,31 @@ public static class AsiActivation {
     $report.restartPreservedProfile=$true
     Copy-Item -LiteralPath $log -Destination $reportDir -Force
     if (Select-String -LiteralPath $log -SimpleMatch 'Packaged smoke failed:' -Quiet) {throw 'Restart reported a smoke failure'}
+    if ($RunWack) {
+      $kit=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Windows Kits\10\App Certification Kit\appcert.exe'
+      $report.wack='BLOCKED'
+      Save-Report
+      if (!(Test-Path -LiteralPath $kit)) {throw 'Windows App Certification Kit is not installed on this runner'}
+      if ([Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) {throw 'WACK requires an active non-Session-0 user session'}
+      $xmlPath=Join-Path $reportDir 'WACK.xml'
+      $report.wackKit=(Get-Item -LiteralPath $kit).VersionInfo.FileVersion
+      $reset=Start-Process -FilePath $kit -ArgumentList 'reset' -Wait -PassThru
+      if ($reset.ExitCode -ne 0) {throw "WACK reset failed: $($reset.ExitCode)"}
+      $proc=Start-Process -FilePath $kit -ArgumentList @('test','-packagefullname',('"' + $installed.PackageFullName + '"'),'-reportoutputpath',('"' + $xmlPath + '"')) -PassThru
+      if (!$proc.WaitForExit(1200000)) {try {$proc.Kill()} catch {}; throw 'WACK timed out'}
+      $report.wackExitCode=$proc.ExitCode
+      if (!(Test-Path -LiteralPath $xmlPath)) {throw "WACK did not produce its requested XML report; exit $($proc.ExitCode)"}
+      [xml]$result=Get-Content -LiteralPath $xmlPath -Raw
+      $rootNode=$result.DocumentElement
+      $overall=$rootNode.GetAttribute('OVERALL_RESULT')
+      $partial=$rootNode.GetAttribute('PARTIAL_RUN')
+      $report.wack=$overall
+      $report.wackPartial=$partial
+      $report.wackApp=$rootNode.GetAttribute('APP_NAME')
+      Save-Report
+      if ($overall -notin @('PASS','PASSED') -or $partial -ne 'FALSE' -or $proc.ExitCode -ne 0) {throw "WACK not a full pass: result=$overall partial=$partial exit=$($proc.ExitCode)"}
+      Write-Output 'WACK_FULL_REPORT_PASS_REVIEW_WARNINGS'
+    }
     Remove-AppxPackage -Package $installed.PackageFullName -ErrorAction Stop
     if (Get-AppxPackage -Name $identity.name) {throw 'Package remained registered after uninstall'}
     $report.uninstalled=$true

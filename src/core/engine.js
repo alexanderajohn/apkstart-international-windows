@@ -1220,6 +1220,7 @@ class Runtime {
    * 现在调用方可以显式传 includeSnapshots：先停运行时再裁，快照就能真正回收。
    */
   async cleanup({ apply = false, aggressive = false, includeSnapshots = false } = {}) {
+    if (apply && store.STORE_BUILD) throw Error('Store edition does not delete files from an independently installed SDK. Manage the SDK through its provider.');
     if (apply && (this.vmRunning || this.vmStarting || store.backupLocked || store.profileSwitching))
       throw Error('Stop Android before cleaning shared runtime files');
     if (apply) assertRestoreFinished(store.profiles);

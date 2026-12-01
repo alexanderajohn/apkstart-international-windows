@@ -17,4 +17,16 @@ const messages={
  'zh-CN':{download:['取消','阅读 Google SDK 条款','继续下载','从 Google 下载独立 Android SDK 组件？','商店包不含 Android Emulator、platform-tools 或 Android 镜像。下载可能占用数 GB 存储和网络流量。请先阅读 SDK 许可，仅在许可允许的情况下继续。不会安装第三方虚拟化驱动。'],uninstall:'卸载前请将 Android 配置文件备份到应用数据目录之外。请通过 Windows 设置 > 应用卸载。Windows 可能删除商店应用数据。',association:'此商店预览版请使用应用内 APK 选择器。文件关联由 Windows 管理。',shortcuts:'此商店预览版不支持每个 APK 的快捷方式。',update:'更新由 Microsoft Store 管理。',driver:'请在 Windows 功能中手动启用 Windows 虚拟机监控程序平台并重启。商店版不会安装 AEHD 或提升权限。'}
 };
 function message(locale,topic){return (messages[locale]||messages.en)[topic] || messages.en[topic];}
-module.exports={FAMILY,STORE_URI,localState,constrain,message};
+// Runtime licensing is unresolved. No user setting, env var or command-line flag can enable in-app acquisition in the Store package.
+// Revisit in a separately reviewed source change only with component-specific authorization.
+const runtimeAcquisitionApproved = false;
+const privacyUrl='https://github.com/alexanderajohn/apkstart-international-windows/blob/store-msix-preview/docs/STORE_PRIVACY.md';
+const runtimeGuideUrl='https://github.com/alexanderajohn/apkstart-international-windows/blob/store-msix-preview/docs/STORE_RUNTIME_SETUP.md';
+const runtimeNotice={
+ en:'In-app Android SDK downloads are disabled pending license review. For Android application development and testing, obtain the SDK independently through official Google tools under its license, then select its existing SDK directory in Settings. This is not a general-purpose consumer-runtime license.',
+ vi:'Tạm khóa tải Android SDK trong ứng dụng vì chưa xác minh quyền sử dụng. Để phát triển và kiểm thử ứng dụng Android, hãy cài SDK riêng bằng công cụ Google chính thức theo giấy phép, rồi chọn thư mục SDK có sẵn trong Cài đặt. Đây không phải giấy phép sử dụng Android đa mục đích.',
+ 'zh-CN':'许可审核期间，商店版暂停内置 Android SDK 下载。仅用于 Android 应用开发及测试时，请按 Google 许可使用官方工具独立安装 SDK，然后在设置中选择现有 SDK 目录。此方式不授予通用消费用途许可。'
+};
+function acquisitionNotice(locale){return runtimeNotice[locale]||runtimeNotice.en;}
+function assertAcquisition(storeBuild,locale){if(storeBuild&&!runtimeAcquisitionApproved)throw Error(acquisitionNotice(locale));}
+module.exports={FAMILY,STORE_URI,localState,constrain,message,runtimeAcquisitionApproved,privacyUrl,runtimeGuideUrl,acquisitionNotice,assertAcquisition};

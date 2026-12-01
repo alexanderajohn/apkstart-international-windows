@@ -404,6 +404,11 @@ function updateStepProgress(component, p) {
 
 async function deployAll() {
   if (state.setupBusy) return;
+  const info = await api.info();
+  if (info.storeEdition && !info.runtimeAcquisitionApproved) {
+    window.alert(info.runtimeNotice);
+    return;
+  }
   setStepBusy('all', true);
   try {
     // 一次调用把 adb / 引擎 / 系统镜像全装完，进度统一显示在唯一那一行
@@ -988,6 +993,11 @@ async function openSettings() {
   state.settings = await api.getSettings();
   fillSettings(state.settings);
   const info = await api.info();
+  if ($('storeRuntimeNotice')) {
+    $('storeRuntimeNotice').hidden = !info.storeEdition;
+    $('storeRuntimeNoticeText').textContent = info.runtimeNotice || '';
+  }
+  if ($('storePrivacyLink')) $('storePrivacyLink').hidden = !info.storeEdition;
   $('setRuntimeDir').value = info.runtimeDir || info.dataDir;
   if ($('setAvdDir')) {
     const di = await api.dataInfo().catch(() => null);

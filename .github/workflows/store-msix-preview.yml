@@ -7,6 +7,8 @@ on:
       - 'build/msix-preview.cjs'
       - 'test/store-msix-preview.test.cjs'
       - 'test/store-edition.test.cjs'
+      - 'test/store-release-gate.test.cjs'
+      - 'test/sdk-archive-download.test.cjs'
       - 'src/**'
       - 'scripts/asi/store-install-smoke.ps1'
       - '.github/workflows/store-msix-preview.yml'
@@ -20,7 +22,7 @@ jobs:
   package:
     if: github.repository == 'alexanderajohn/apkstart-international-windows' && github.ref == 'refs/heads/store-msix-preview'
     runs-on: windows-2025
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -32,7 +34,7 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
       - name: Verify Store identity and payload exclusion tests
-        run: node --test test/store-msix-preview.test.cjs test/store-edition.test.cjs
+        run: node --test test/store-msix-preview.test.cjs test/store-edition.test.cjs test/store-release-gate.test.cjs test/sdk-archive-download.test.cjs
       - name: Check JavaScript syntax
         run: node --check src/main.js
       - name: Existing regression suite
@@ -69,7 +71,7 @@ jobs:
         run: |
           $p = @(Get-ChildItem -LiteralPath 'dist/store-preview' -Filter '*.msix' -File)
           if ($p.Count -ne 1) { throw 'Expected one MSIX' }
-          ./scripts/asi/store-install-smoke.ps1 -Package $p[0].FullName
+          ./scripts/asi/store-install-smoke.ps1 -Package $p[0].FullName -RunWack
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

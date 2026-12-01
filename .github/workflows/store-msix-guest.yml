@@ -5,6 +5,10 @@ on:
     paths:
       - '.github/workflows/store-msix-guest.yml'
       - 'scripts/asi/store-guest-smoke.ps1'
+      - 'src/**'
+      - 'test/store-release-gate.test.cjs'
+      - 'test/sdk-archive-download.test.cjs'
+      - 'scripts/asi/store-developer-sdk-test.cjs'
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,7 +32,7 @@ jobs:
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test test/store-msix-preview.test.cjs test/store-edition.test.cjs
+          node --test test/store-msix-preview.test.cjs test/store-edition.test.cjs test/store-release-gate.test.cjs test/sdk-archive-download.test.cjs
       - name: Build the actual Store package
         shell: pwsh
         run: |
@@ -45,6 +49,11 @@ jobs:
           if (!$sdk) { throw 'Official SDK tools unavailable' }
           & $sdk.FullName "--sdk_root=$env:ANDROID_HOME" --install 'platform-tools' 'emulator' 'build-tools;35.0.0' 'system-images;android-34;google_apis_playstore;x86_64'
           if ($LASTEXITCODE -ne 0) { throw 'Google SDK installation failed' }
+      - name: Exercise real SDK archive download and extraction on developer runner
+        shell: pwsh
+        env:
+          ASI_RUNNER_KIND: ${{ runner.environment }}
+        run: node scripts/asi/store-developer-sdk-test.cjs
       - name: Verify signed upstream APK fixture
         shell: pwsh
         run: |
