@@ -9,8 +9,6 @@ jobs:
   capture:
     runs-on: windows-2025
     timeout-minutes: 10
-    env:
-      ASI_RUNNER_KIND: ${{ runner.environment }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,6 +26,8 @@ jobs:
           Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP/preview"
       - name: Capture actual Windows Explorer and APK approval frames
         shell: powershell
+        env:
+          ASI_RUNNER_KIND: ${{ runner.environment }}
         run: |
           $env:ASI_DEMO_FRAMES = Join-Path $env:RUNNER_TEMP 'demo-frames'
           New-Item -ItemType Directory -Path $env:ASI_DEMO_FRAMES | Out-Null
