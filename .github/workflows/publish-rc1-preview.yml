@@ -91,27 +91,34 @@ jobs:
           [Windows CI and artifacts](https://github.com/alexanderajohn/apkstart-international-windows/actions/runs/46568786647)
           NOTES
 
+          release_id=
           read_release() {
-            gh api --paginate "$api/releases?per_page=100" | jq -es --arg tag "$TAG" '
-              add | map(select(.tag_name == $tag)) |
-              if length == 0 then {} elif length == 1 then .[0] else error("Duplicate release") end' > "$state"
+            gh api "$api/releases/$release_id" > "$state"
           }
 
           tag_sha=$(gh api "$api/git/matching-refs/tags/$TAG" | jq -r --arg ref "refs/tags/$TAG" '.[] | select(.ref == $ref) | .object.sha')
           [[ -z "$tag_sha" || "$tag_sha" == "$TESTED_COMMIT" ]]
-          read_release
-          if ! jq -e 'has("id")' "$state" >/dev/null; then
-            gh release create "$TAG" --draft --prerelease --latest=false --target "$TESTED_COMMIT" \
-              --title 'ApkStart International 1.0.0-rc.1 — Windows Developer Preview' --notes-file "$notes"
-            read_release
+          release_id=$(gh api --paginate "$api/releases?per_page=100" | jq -ers --arg tag "$TAG" '
+            add | map(select(.tag_name == $tag)) |
+            if length == 0 then "" elif length == 1 then .[0].id else error("Duplicate release") end')
+          if [[ -z "$release_id" ]]; then
+            release_id=$(gh api --method POST "$api/releases" -f tag_name="$TAG" -f target_commitish="$TESTED_COMMIT" \
+              -F draft=true -F prerelease=true -f make_latest=false \
+              -f name='ApkStart International 1.0.0-rc.1 — Windows Developer Preview' \
+              -F "body=@$notes" --jq .id)
           fi
-          jq -e --arg sha "$TESTED_COMMIT" '.prerelease and .target_commitish == $sha' "$state" >/dev/null
+          read_release
+          echo "Release ID: $release_id"
+          jq -e --arg sha "$TESTED_COMMIT" --arg tag "$TAG" '.prerelease and .tag_name == $tag and .target_commitish == $sha' "$state" >/dev/null
           for file in "$assets"/*; do
             name=$(basename "$file")
             digest="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
             if ! jq -e --arg name "$name" '.assets | any(.name == $name)' "$state" >/dev/null; then
               jq -e '.draft and .author.login == "github-actions[bot]"' "$state" >/dev/null
-              gh release upload "$TAG" "$file"
+              upload_url=$(jq -er '.upload_url | split("{")[0]' "$state")
+              [[ "$upload_url" == "https://uploads.github.com/repos/$GH_REPO/releases/$release_id/assets" ]]
+              gh api --method POST "$upload_url?name=$name" -H "Content-Type: application/octet-stream" \
+                --input "$file" --silent
               read_release
             fi
             jq -e --arg name "$name" --arg digest "$digest" '
@@ -119,7 +126,7 @@ jobs:
           done
           jq -e '.assets | length == 4' "$state" >/dev/null
           if jq -e '.draft and .author.login == "github-actions[bot]"' "$state" >/dev/null; then
-            gh release edit "$TAG" --draft=false --prerelease --latest=false
+            gh api --method PATCH "$api/releases/$release_id" -F draft=false -F prerelease=true -f make_latest=false --silent
           fi
           test "$(gh api "$api/git/ref/tags/$TAG" --jq .object.sha)" = "$TESTED_COMMIT"
           gh api "$api/releases/tags/$TAG" --jq 'select(.prerelease and (.draft | not)) | .html_url' | tee "$RUNNER_TEMP/rc1-release-url"
