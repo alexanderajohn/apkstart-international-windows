@@ -2,7 +2,7 @@ name: Capture Windows Developer Preview demo
 on:
   push:
     branches: [docs/windows-demo]
-    paths: ['.github/workflows/windows-demo-capture.yml']
+    paths: ['.github/workflows/windows-demo-capture.yml', 'scripts/asi/windows-shell-smoke.ps1']
 permissions:
   contents: read
 jobs:

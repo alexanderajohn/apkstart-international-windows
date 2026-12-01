@@ -164,7 +164,12 @@ function Open-Apk([string]$Name, [string]$Source, [string]$Package, [string]$Pro
     $captureDemo = $env:ASI_DEMO_FRAMES -and $Name -eq 'APK first launch.apk'
     if ($captureDemo) {
         Start-Process explorer.exe -ArgumentList ('/select,"' + $apk + '"')
-        Start-Sleep -Milliseconds 1500
+        Start-Sleep -Milliseconds 3000
+        $explorer = @($UI::RootElement.FindAll($scope::Children,$any) | Where-Object { $_.Current.ClassName -eq 'CabinetWClass' }) | Select-Object -First 1
+        if ($explorer) {
+            $null = [ShellWindowState]::ShowWindowAsync([IntPtr]$explorer.Current.NativeWindowHandle,3)
+        }
+        Start-Sleep -Milliseconds 750
         Save-DemoFrame 'explorer'
     }
     $sha = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -194,6 +199,7 @@ function Open-Apk([string]$Name, [string]$Source, [string]$Package, [string]$Pro
         if (!($dialog.Labels.Contains($needle))) {throw "Native approval did not identify $needle"}
     }
     if ($captureDemo) {
+        Start-Sleep -Milliseconds 650
         Save-DemoFrame 'approval'
         Start-Sleep -Milliseconds 450
         Save-DemoFrame 'approval'
@@ -221,6 +227,12 @@ function Save-DesktopPhase([string]$Name) {
 }
 try {
     Register-App
+    if ($env:ASI_DEMO_FRAMES) {
+        node -e "const s=require('./src/core/store'); s.ensureDirs(); s.saveSettings({autoStart:false,autoDeploy:false,welcome:{disabled:true},engine:{prewarm:false,chineseIme:false},uiLocale:'en'});"
+        if ($LASTEXITCODE -ne 0) {throw 'Could not prepare the isolated demo Profile'}
+        Start-Process -FilePath $exe -ArgumentList ('--user-data-dir="' + $env:ASI_SHELL_USERDATA + '"')
+        Start-Sleep -Seconds 8
+    }
     if ($InstallLiveApk) {
         $env:ASI_SHORTCUT_DIR = Join-Path $root 'shortcuts'
         New-Item -ItemType Directory -Path $env:ASI_SHORTCUT_DIR | Out-Null
