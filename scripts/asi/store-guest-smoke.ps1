@@ -356,15 +356,7 @@ console.log(id);
     Save-Report
     throw
 } finally {
-    if ($profileId -and $adb -and $owner -and $owner.profileId -ceq $profileId -and $owner.serial -match '^emulator-\d+ -Name 'ApkStart International' -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe} | Stop-Process -Force -ErrorAction SilentlyContinue}
-    if ($installed -and (Get-AppxPackage -Name $identity.name)) {Remove-AppxPackage -Package $installed.PackageFullName -ErrorAction SilentlyContinue}
-    if ($cert) {
-      Remove-Item -LiteralPath "Cert:\LocalMachine\TrustedPeople\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
-      Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
-    }
-    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
-}
-) {
+    if ($profileId -and $adb -and $owner -and $owner.profileId -ceq $profileId -and $owner.serial -match '^emulator-\d+$') {
       try {
         $avd=@(& $adb -s $owner.serial emu avd name 2>$null)
         if ($LASTEXITCODE -eq 0 -and $avd.Count -gt 0 -and $avd[0].Trim() -ceq ('apkstart_'+$profileId)) { & $adb -s $owner.serial emu kill }
