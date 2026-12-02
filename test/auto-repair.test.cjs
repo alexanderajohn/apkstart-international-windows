@@ -139,3 +139,11 @@ test('Windows CI smoke boots real Electron UI and renders non-destructive repair
   assert.ok(ci.includes("'--auto-repair'"));
   assert.ok(ci.includes('asi-auto-repair-smoke.png'));
 });
+
+test('Missing emulator never falsely diagnoses hardware acceleration disabled',()=>{
+ const plan=make({env:{adb:{ok:true},emulator:{ok:false},sysimg:{ok:false},accel:{ok:false,kind:'none',reason:'emulator-missing'}}});
+ assert.ok(plan.items.some(x=>x.code==='ACCEL_NOT_TESTED'&&x.action===null));
+ assert.ok(!plan.items.some(x=>x.code==='HYPERVISOR'));
+ assert.ok(plan.items.some(x=>x.code==='MISSING_EMULATOR'));
+ assert.deepEqual(plan.safeActions,[]);
+});

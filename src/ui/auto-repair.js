@@ -10,7 +10,7 @@ const LANG = {
     empty:'Run the diagnosis to inspect the Android runtime and recent boot failures.',
     summary:'Detected issues', safe:'Apply safe setting changes',
     safeNote:'Only applies software GPU and Quick Boot settings. No app data or snapshots are deleted.',
-    manual:'Manual action', apply:'Apply safe fix', openFeatures:'Open Windows Features',
+    setup:'Go to Android setup', manual:'Manual action', apply:'Apply safe fix', openFeatures:'Open Windows Features',
     exporting:'Export privacy-safe report', export:'Export diagnostic report',
     refreshed:'Diagnostic checks completed', actionDone:'Setting saved. It takes effect at the next Android start.',
     adbOnline:'ADB connection restored', adbFailed:'ADB still offline. Check emulator status or USB debugging prompt.',
@@ -22,6 +22,7 @@ const LANG = {
     SNAPSHOT_FAILURE:['Quick Boot snapshot issue','Disable snapshot loading/saving on the next launch. Existing snapshots and Android data stay intact.'],
     ADB_OFFLINE:['ADB device is offline','Reconnect the application-owned ADB server on port 5044 only. This can briefly interrupt the current emulator session.'],
     ADB_UNAUTHORIZED:['Android debugging requires consent','Unlock the Android window and respond to its debugging authorization prompt. Do not bypass it.'],
+    ACCEL_NOT_TESTED:['Hardware acceleration not checked','Install Android Emulator first, then check Windows Hypervisor Platform.'],
     HYPERVISOR:['Hardware virtualization unavailable','Check BIOS virtualization and Windows Hypervisor Platform. Enabling it may require administrator privileges and a reboot.'],
     MISSING_ADB:['ADB component missing','Use the Runtime setup in this window to install the official ADB tools.'],
     MISSING_EMULATOR:['Android Emulator missing','Use Runtime setup to download the emulator before launching APKs.'],
@@ -35,13 +36,13 @@ const LANG = {
     UNKNOWN_FAILURE:['Startup failure needs review','Export the privacy-safe diagnostic report and inspect it before sharing.'],
   },
   vi:{
-    subtitle:'Chẩn đoán chỉ đọc · sửa lỗi phải được anh xác nhận',
+    subtitle:'Chẩn đoán chỉ đọc · cần xác nhận trước khi sửa',
     scan:'Kiểm tra lỗi',scanning:'Đang kiểm tra môi trường Android…',
     none:'Chưa tìm thấy lỗi khởi động rõ ràng trong các phép kiểm tra hiện tại.',
     empty:'Bấm kiểm tra để xem môi trường Android và những lỗi khởi động gần nhất.',
     summary:'Vấn đề phát hiện',safe:'Áp dụng thiết lập sửa lỗi an toàn',
     safeNote:'Chỉ đổi cấu hình GPU software và Quick Boot. Không xóa dữ liệu hay snapshot.',
-    manual:'Thao tác thủ công',apply:'Áp dụng sửa lỗi',openFeatures:'Mở tính năng Windows',
+    setup:'Mở thiết lập Android',manual:'Thao tác thủ công',apply:'Áp dụng sửa lỗi',openFeatures:'Mở tính năng Windows',
     exporting:'Xuất chẩn đoán bảo vệ riêng tư',export:'Xuất báo cáo chẩn đoán',
     refreshed:'Đã kiểm tra xong',actionDone:'Đã lưu thiết lập. Thay đổi có hiệu lực ở lần mở Android tiếp theo.',
     adbOnline:'Đã khôi phục kết nối ADB',adbFailed:'ADB vẫn offline. Hãy kiểm tra máy ảo hoặc hộp thoại cấp quyền gỡ lỗi.',
@@ -54,6 +55,7 @@ const LANG = {
     SNAPSHOT_FAILURE:['Lỗi Quick Boot snapshot','Tắt tải/lưu Quick Boot ở lần mở sau. Snapshot cũ và dữ liệu Android vẫn giữ nguyên.'],
     ADB_OFFLINE:['ADB đang offline','Chỉ kết nối lại ADB riêng của ứng dụng trên cổng 5044. Có thể gián đoạn kết nối máy ảo trong chốc lát.'],
     ADB_UNAUTHORIZED:['Android yêu cầu cấp quyền gỡ lỗi','Mở cửa sổ Android rồi tự xác nhận hộp thoại cấp quyền. Không tự bỏ qua bước này.'],
+    ACCEL_NOT_TESTED:['Chưa kiểm tra tăng tốc phần cứng','Cài Android Emulator trước, sau đó kiểm tra Windows Hypervisor Platform.'],
     HYPERVISOR:['Chưa có tăng tốc phần cứng','Kiểm tra ảo hóa BIOS và Windows Hypervisor Platform; thao tác bật có thể cần quyền quản trị và khởi động lại.'],
     MISSING_ADB:['Thiếu ADB','Dùng mục Thiết lập môi trường Android để cài bộ công cụ ADB chính thức.'],
     MISSING_EMULATOR:['Thiếu Android Emulator','Dùng mục thiết lập Runtime để tải bộ giả lập.'],
@@ -73,7 +75,7 @@ const LANG = {
     empty:'运行诊断以查看 Android 环境与最近的开机故障。',
     summary:'发现的问题',safe:'应用安全设置修复',
     safeNote:'只调整 GPU 与 Quick Boot 设置，不删除应用数据或快照。',
-    manual:'手动操作',apply:'应用修复',openFeatures:'打开 Windows 功能',
+    setup:'打开 Android 设置',manual:'手动操作',apply:'应用修复',openFeatures:'打开 Windows 功能',
     exporting:'导出隐私安全报告',export:'导出诊断报告',
     refreshed:'诊断检查完成',actionDone:'已保存设置，下次启动 Android 时生效。',
     adbOnline:'ADB 已重新连接',adbFailed:'ADB 仍然离线，请检查模拟器与授权提示。',
@@ -86,6 +88,7 @@ const LANG = {
     SNAPSHOT_FAILURE:['Quick Boot 快照故障','下次启动禁用快照读写，旧快照和 Android 数据保留。'],
     ADB_OFFLINE:['ADB 设备离线','仅重连应用独立的 5044 ADB 服务，可能短暂中断连接。'],
     ADB_UNAUTHORIZED:['Android 调试授权未完成','在 Android 窗口手动同意调试授权，不自动绕过。'],
+    ACCEL_NOT_TESTED:['尚未检查硬件加速','请先安装 Android Emulator，再检查 Windows Hypervisor Platform。'],
     HYPERVISOR:['硬件虚拟化不可用','检查 BIOS 虚拟化与 Windows Hypervisor Platform，可能需要管理员权限与重启。'],
     MISSING_ADB:['缺少 ADB','使用运行时设置安装官方 ADB 组件。'],
     MISSING_EMULATOR:['缺少 Android Emulator','使用运行时设置下载模拟器。'],
@@ -138,6 +141,8 @@ function render(plan) {
     card.append(heading,desc);
     if(issue.action) {
       card.append(button(L.apply,()=>applyOne(issue.action)));
+     } else if(['MISSING_ADB','MISSING_EMULATOR','MISSING_IMAGE','ACCEL_NOT_TESTED'].includes(issue.code)) {
+      card.append(button(L.setup,()=>document.getElementById('runtimeGroup')?.scrollIntoView({block:'start',behavior:'smooth'})));
     } else if(issue.code==='HYPERVISOR' && window.apkstart.openWindowsFeatures) {
       card.append(button(L.openFeatures,async()=>{
         try { await window.apkstart.openWindowsFeatures(); }

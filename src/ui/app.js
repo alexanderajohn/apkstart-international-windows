@@ -211,8 +211,8 @@ async function refreshStatus() {
     } else if (s.needsSetup === 'accel') {
       dot.className = 'dot warn';
       // 说清「怎么修」而不是只说「没开」——这句是状态条上最容易被看到的位置
-      text.textContent = '未启用硬件加速：已回退软件模拟（很慢）。点右下角「环境自检 → 修复」开启';
-      tag.textContent = '软件模拟';
+      text.textContent = '请检查硬件加速，Windows Hypervisor Platform 可在 Windows 功能中启用。';
+      tag.textContent = '检查硬件加速';
       tag.className = 'brand-tag';
     } else if (s.needsSetup === 'sysimg') {
       dot.className = 'dot err';
@@ -323,8 +323,8 @@ function renderSetup(s) {
         ? '正在引导 Android…'
         : allDone0
           ? '组件齐全 · 待开机（打开应用时自动拉起）'
-          : `缺少 ${missing.join('、')}${accelOk ? '' : '（无硬件加速，将回退软件模拟）'}`;
-    stateText.title = s.autoProfile || accel.note || hv.note || '';
+          : `缺少 ${missing.join('、')}${accel.reason==='emulator-missing'?'（硬件加速尚未检查）':accelOk?'':'（请检查硬件加速）'}`;
+    stateText.title = accel.reason==='emulator-missing'?'尚未安装模拟器，无法检查硬件加速':accel.note||'';
   }
 
   const emuDone = !!(env.emulator && env.emulator.ok);
@@ -365,10 +365,9 @@ function renderSetup(s) {
   // 只显示 autoProfile 会让用户完全看不出原因（issue #20/#25 的报告就是这样）。
   const lf = s.lastFailure;
   const lastMsg = (lf && lf.diagnosis && lf.diagnosis.title)
-    ? `上次启动失败：${lf.diagnosis.title}`
-    : (s.diagnosis ? `上次启动自动诊断：${s.diagnosis.title}` : '');
-  $('setupNote').textContent = lastMsg
-    || s.autoProfile || '全自动：无需选择镜像、无需启用加速、无需调内存';
+    ? '上次启动失败，请导出诊断报告查看详情。'
+    : (s.diagnosis ? '上次启动失败，请导出诊断报告查看详情。' : '');
+  $('setupNote').textContent = lastMsg || '首次需要准备 Android 组件，可能需要启用硬件加速并重启电脑。';
 }
 
 function store_getDiskSize() {
@@ -410,7 +409,13 @@ async function deployAll() {
     // 用户点「一键部署」属于明确的手动重试，绕过失败冷却
     const r = await api.autoDeploy({ force: true });
     if (!r || !r.ok) {
-      toast({ title: '准备失败', body: (r && r.error) || '请检查网络后重试', type: 'error', sticky: true });
+      const reason=r?.error;
+      if(reason==='deployment-busy') {
+        toast({title:'运行时正在准备',body:'当前已有部署任务，请等待完成后重新检查。',type:'info'});
+        return;
+      }
+      const hints={'backup-busy':'备份或恢复正在进行，请完成后重试。','cooldown':'之前的部署失败，请手动重试。','components-incomplete':'组件未全部就绪，请导出诊断报告。','automatic-disabled':'自动部署已关闭，请检查设置并确认 SDK 使用许可。'};
+      toast({ title: '准备失败', body: hints[reason] || reason || '请检查网络后重试', type: 'error', sticky: true });
       return;
     }
     await refreshStatus();
@@ -2159,6 +2164,10 @@ async function fixIssue(issue) {
       toast(r.ok
         ? { title: 'VC++ 运行库已安装', type: 'ok' }
         : { title: '安装未完成', body: r.error || '请重试', type: 'error' });
+      break;
+    }
+    case 'windowsFeatures': {
+      await api.openWindowsFeatures?.();
       break;
     }
     case 'virtualization': {

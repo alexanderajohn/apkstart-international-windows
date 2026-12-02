@@ -368,3 +368,14 @@ test('empty release list, pre-release and service outage produce distinct update
   down = true;
   await assert.rejects(check, /503/);
 });
+
+test('First-run environment labels and missing-component templates translate without Chinese fallback',()=>{
+ const vm=require('node:vm'),context={window:{ASI_CATALOGS:dict}};
+ vm.runInNewContext(fs.readFileSync(path.join(root,'src/ui/i18n/translator.js'),'utf8'),context);
+ const t=context.window.ASI_TRANSLATOR.t;
+ const samples=['环境自检','重新检查','逐项检查（安全优先）','修复','尚未检查硬件加速','尚未安装模拟器，无法检查硬件加速','请先安装 Android Emulator，再检查 Windows Hypervisor Platform。','设置修改后立即生效','1 个提示','2 个严重','缺少 adb、引擎、系统镜像（硬件加速尚未检查）','还差 adb 工具链、Android 运行时、系统镜像；点下面「一键完成」，会在后台一次装好并自动开机'];
+ for(const key of samples){
+  for(const locale of ['en','vi'])assert.doesNotMatch(t(key,locale),/[\u3400-\u9fff]/,locale+': '+key);
+  assert.equal(t(key,'zh-CN'),key);
+ }
+});

@@ -29,7 +29,7 @@ const DIAG_MAP = {
 };
 const METADATA = {
   MISSING_ADB:{severity:'error'}, MISSING_EMULATOR:{severity:'error'},
-  MISSING_IMAGE:{severity:'warn'}, HYPERVISOR:{severity:'warn'},
+  MISSING_IMAGE:{severity:'warn'}, ACCEL_NOT_TESTED:{severity:'warn'}, HYPERVISOR:{severity:'warn'},
   ADB_UNAUTHORIZED:{severity:'warn'}, ADB_OFFLINE:{severity:'warn',action:'adb-reconnect'},
   GPU_FAILURE:{severity:'error',action:'gpu-software'},
   SNAPSHOT_FAILURE:{severity:'warn',action:'snapshot-disable'},
@@ -56,7 +56,8 @@ function buildRepairPlan({ env = {}, vmRunning = false, adbState = '', failure =
   if (env.adb?.ok === false) add('MISSING_ADB');
   if (env.emulator?.ok === false) add('MISSING_EMULATOR');
   if (env.sysimg?.ok === false) add('MISSING_IMAGE');
-  if (env.accel?.ok === false) add('HYPERVISOR');
+  if (env.accel?.reason === 'emulator-missing' || (env.emulator?.ok === false && env.accel?.ok === false)) add('ACCEL_NOT_TESTED');
+  else if (env.accel?.ok === false) add('HYPERVISOR');
   if (vmRunning) {
     if (adbState === 'unauthorized') add('ADB_UNAUTHORIZED');
     else if (adbState === 'offline' || adbState === 'no-device') add('ADB_OFFLINE');
@@ -70,7 +71,7 @@ function buildRepairPlan({ env = {}, vmRunning = false, adbState = '', failure =
     for (const signal of SIGNALS) {
       if (signal.re.test(log)) add(signal.code);
     }
-    if (failure && !items.some((item) => !item.code.startsWith('MISSING_') && item.code !== 'HYPERVISOR')) {
+    if (failure && !items.some((item) => !item.code.startsWith('MISSING_') && item.code !== 'HYPERVISOR' && item.code !== 'ACCEL_NOT_TESTED')) {
       add('UNKNOWN_FAILURE');
     }
   }

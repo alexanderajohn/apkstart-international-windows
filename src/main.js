@@ -600,7 +600,11 @@ async function toggleDisplayMode() {
 /** 首次运行把 adb / emulator / 系统镜像一次装完，不再分 1~5 步 */
 let deploying = false;
 async function autoDeploy({ force = false } = {}) {
-  if (backupBusy || deploying || !store.getSettings().autoDeploy) return { ok: false, error: 'skipped' };
+  if (backupBusy) return {ok:false,error:'backup-busy'};
+  if (deploying) return {ok:false,error:'deployment-busy'};
+  // Respect the automatic-acquisition preference. An explicit setup request
+  // may retry while background acquisition is enabled.
+  if (!store.getSettings().autoDeploy) return {ok:false,error:'automatic-disabled'};
   // 下载失败冷却：以前只要 checkEnv() 还缺组件，每次启动 ApkStart 都会重新
   // 拉一遍 1.5GB 的运行时包，用户看到的就是「一直重复下载」。
   // 失败后记一个时间戳，30 分钟内不再自动重试；用户手动点「一键部署」时
@@ -634,9 +638,12 @@ async function autoDeploy({ force = false } = {}) {
     }
     const after = await runtime.provisioner.checkEnv();
     succeeded = !!(after.adb.ok && after.emulator.ok && after.sysimg.ok);
-    return { ok: succeeded };
+    if(!succeeded)appLog('Runtime setup incomplete after component verification');
+    return {ok:succeeded,error:succeeded?undefined:'components-incomplete'};
   } catch (e) {
-    return { ok: false, error: e.message };
+    const detail=require('./core/diagnostic-privacy').redactText(e.message).replace(/[\r\n]+/g,' ').slice(0,600);
+    appLog('Runtime setup failed: '+detail);
+    return {ok:false,error:e.message};
   } finally {
     // 只有「真失败」才进冷却；部署成功要把旧失败记录清掉。
     try {
@@ -2324,7 +2331,9 @@ function registerIpc() {
         });
       }
       accel = await runtime.provisioner.emulatorAccel().catch(() => ({ ok: false }));
-      if (!accel.ok) {
+      if (accel.reason === 'emulator-missing') {
+        issues.push({code:'accel-pending',severity:'warn',title:'尚未检查硬件加速',hint:'请先安装 Android Emulator，再检查 Windows Hypervisor Platform。',fix:null});
+      } else if (!accel.ok) {
         // 商店版和安装版的补救路径完全不同，提示必须分开写：
         //   - 商店（MSIX）版不能装内核驱动、也通常拿不到管理员授权 → 只能引导用户
         //     自己去「启用或关闭 Windows 功能」里勾「Windows 虚拟机监控程序平台」；
@@ -2345,10 +2354,8 @@ function registerIpc() {
             code: 'accel',
             severity: 'warn',
             title: '未启用硬件加速',
-            hint: `${accel.note || '将回退软件模拟（能跑但很慢）。'}`
-              + '点右侧「修复」会自动开启（需要管理员授权，可能要重启一次）；'
-              + '失败时会自动改装 AEHD 驱动。',
-            fix: 'virtualization',
+            hint: '请检查 BIOS 虚拟化，并在 Windows 功能中启用 Windows Hypervisor Platform。可能需要重启。',
+            fix: 'windowsFeatures',
           });
       }
       free = doctor.freeDiskMB(runtime.provisioner.paths().root);
