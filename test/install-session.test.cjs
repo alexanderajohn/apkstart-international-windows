@@ -215,3 +215,68 @@ test('unanswered commit reconciles only verified fresh installs, never submits a
    assert.equal(recovery,['verified','mismatch'].includes(mode)?1:0);
  }
 });
+
+
+test('silent pm path exit 1 during an unanswered commit is pending, not a fatal ADB exception',async()=>{
+ const {confirmInstalledParts}=require('../src/core/install-session');
+ const apk='/data/app/~~foo/com.example.app-abc==/base.apk';
+ const pkg='com.example.app',digest='a'.repeat(64);
+ const silent=()=>Object.assign(Error('Command failed: adb shell pm path '+pkg),{code:1,stdout:'',stderr:'',killed:false,signal:null});
+ const calls=[];let probes=0, lists=0, waits=0, checks=0;
+ const client={exec:async args=>{
+   calls.push(args.join(' '));
+   if(args[2]==='path'){
+     if(++probes<=2)throw silent();
+     return {stdout:'package:'+apk};
+   }
+   if(args[2]==='list'){
+     return {stdout:++lists===1?'package:com.example.app.other':'package:'+pkg};
+   }
+   return {stdout:digest+'  '+apk};
+ }};
+ const diagnostics=[];
+ const confirmed=await confirmInstalledParts(client,[{sha256:digest}],{pkg,checkGuest:async()=>{checks++;},attempts:4,pause:async()=>{waits++;},onDiagnostic:m=>diagnostics.push(m)});
+ assert.equal(confirmed,true);
+ assert.equal(probes,3);assert.equal(lists,2);assert.equal(waits,2);
+ assert.ok(checks>=6);
+ assert.ok(diagnostics.includes('Commit verification package state: absent'));
+ assert.ok(diagnostics.includes('Commit verification package state: pending'));
+ assert.ok(diagnostics.includes('Commit verification APK digest: match'));
+ assert.equal(calls.filter(c=>c.includes('install-commit')).length,0);
+});
+
+test('missing pm path never masks authorization, malformed output or guest changes',async()=>{
+ const {readPackageState}=require('../src/core/package-state');
+ const pkg='com.example.app';
+ for(const error of [
+   Object.assign(Error('unauthorized'),{code:1,stdout:'',stderr:'error: device unauthorized'}),
+   Object.assign(Error('killed'),{code:1,stdout:'',stderr:'',killed:true}),
+   Object.assign(Error('remote failure'),{code:1,stdout:'Exception',stderr:''})
+ ]){
+  let n=0;
+  await assert.rejects(readPackageState({exec:async()=>{n++;throw error;}},pkg),e=>e===error);
+  assert.equal(n,1);
+ }
+ const silent=Object.assign(Error('pm path exit 1'),{code:1,stdout:'',stderr:''});
+ const client={exec:async args=>{if(args[2]==='path')throw silent;return {stdout:'Permission denied'};}};
+ await assert.rejects(readPackageState(client,pkg),/invalid package list/);
+ let checks=0;
+ await assert.rejects(readPackageState(client,pkg,{checkGuest:async()=>{if(++checks===2)throw Error('Profile changed');}}),/Profile changed/);
+});
+
+test('lost commit retains original exit status when recovery probe fails, never replays',async()=>{
+ const commands=[],diagnostics=[];
+ const client={exec:async args=>{
+  commands.push(args[2]);
+  if(args[2]==='install-create')return {stdout:'Success: created install session [92]'};
+  if(args[2]==='install-commit')throw Object.assign(Error('Original commit reply lost'),{code:1});
+  assert.fail('Unexpected mutating command '+args.join(' '));
+ }};
+ await assert.rejects(installSession(client,[{bytes:1,sha256:'a'.repeat(64)}],{
+  pkg:'com.example.app',checkGuest:async()=>{},write:async()=>{},
+  recoverCommit:async()=>{throw Error('Package Manager probe failed');},onDiagnostic:m=>diagnostics.push(m)
+ }),/code=1; Original commit reply lost; recovery check:.*Package Manager probe failed/);
+ assert.deepEqual(commands,['install-create','install-commit']);
+ assert.ok(diagnostics.some(m=>m.includes('Original commit reply lost')));
+ assert.ok(diagnostics.some(m=>m.includes('Package Manager probe failed')));
+});

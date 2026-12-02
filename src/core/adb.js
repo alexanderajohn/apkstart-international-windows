@@ -10,6 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const store = require('./store');
 const { installVariants } = require('./permission-policy');
+const {readPackageState}=require('./package-state');
 
 /**
  * 平板排版的逻辑密度。
@@ -275,8 +276,10 @@ class AdbClient {
           // adb install 的失败原因写在 stdout 且退出码非 0；
           // 旧版只看 stderr，导致用户永远只看到一句空泛的「失败」。
           const text = [stdout, stderr, err.message].filter(Boolean).join('\n').trim();
-          const e = new AdbError(`adb ${finalArgs.join(' ')} 失败: ${text}`, stderr, err.code);
+          const e = new AdbError(`ADB ${finalArgs.join(' ')} failed: ${text}`, stderr, err.code);
           e.stdout = stdout;
+          e.signal = err.signal;
+          e.killed = !!err.killed;
           e.raw = text;
           return reject(e);
         }
@@ -539,13 +542,15 @@ class AdbClient {
    * @returns {Promise<boolean>}
    */
   async isInstalled(pkg) {
-    const out = await this.shell(`pm path ${pkg}`);
-    const paths = parsePmPaths(out);
-    if (!paths.length) return false;
-    // 分片 APK 全部要在；任一片丢了都启动不了。合并成一条 shell，省一次 adb 往返。
-    const checks = paths.map((p) => `[ -s "${p}" ]`).join(' && ');
-    const probe = await this.shell(`${checks} && echo __APKSTART_PRESENT__`, { timeout: 10000 }).catch(() => '');
-    return /__APKSTART_PRESENT__/.test(String(probe));
+    const state=await readPackageState(this,pkg);
+    if(state.status!=='present')return false;
+    // All splits must exist. Treat an interrupted shell as an error, not proof
+    // that the APK is missing. Quote every remote path before shell evaluation.
+    const checks=state.paths.map(p=>`[ -s ${quoteAndroidPath(p)} ]`).join(' && ');
+    const probe=await this.shell(`if ${checks}; then echo __APKSTART_PRESENT__; else echo __APKSTART_MISSING__; fi`,{timeout:10000});
+    if(probe==='__APKSTART_PRESENT__')return true;
+    if(probe==='__APKSTART_MISSING__')return false;
+    throw Error('Android package file check returned an unexpected response');
   }
 
   async listPackages() {

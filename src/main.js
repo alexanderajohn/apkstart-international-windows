@@ -980,11 +980,15 @@ async function runInstall(filePath, {openAfterInstall = false} = {}) {
     }
     let lastStage;
     const onProgress = progress => {
+      if(progress.stage==='install-diagnostic'){
+        appLog('APK installation diagnostic: '+require('./core/diagnostic-privacy').redactText(progress.message).replace(/[\r\n]+/g,' ').slice(0,700));
+        return;
+      }
       if (progress.stage !== lastStage) {
         lastStage = progress.stage;
         appLog('APK installation stage ' + lastStage);
       }
-      if (progress.stage === 'runtime' || progress.stage === 'shortcut-warn') {
+      if (progress.stage === 'runtime' || progress.stage === 'shortcut-warn' || progress.stage === 'install-reconnect') {
         const detail = require('./core/diagnostic-privacy').redactText(progress.message).replace(/[\r\n]+/g, ' ').slice(0, 500);
         appLog('APK installation ' + progress.stage + ': ' + detail);
       }

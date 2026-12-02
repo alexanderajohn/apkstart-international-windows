@@ -6,6 +6,8 @@ const { pipeline } = require('node:stream/promises');
 const { execFile } = require('node:child_process');
 const { validPackageName } = require('./pkgname');
 const {isTransientAdbError}=require('./adb-transport');
+const {readPackageState}=require('./package-state');
+const {redactText}=require('./diagnostic-privacy');
 
 // Hash the bytes written to the child's stdin. An uncommitted Android session
 // can receive bytes before the digest is known, but cannot publish the package.
@@ -95,39 +97,57 @@ async function waitForInstallReady(client, checkGuest, {attempts=20, pause=sleep
 // An unanswered commit is never replayed. On a new installation without
 // permission auto-grants, prove the desired package bytes are already present.
 // Name, version or pm path alone cannot distinguish a different signed APK.
-async function confirmInstalledParts(client, parts, {pkg,checkGuest,attempts=8,pause=sleep}={}) {
+async function confirmInstalledParts(client, parts, {pkg,checkGuest,attempts=30,pause=sleep,onDiagnostic=()=>{}}={}) {
   if(!validPackageName(pkg) || !Array.isArray(parts) || !parts.length ||
     parts.some(p=>!/^[a-f0-9]{64}$/.test(p.sha256)))return false;
   const expected=parts.map(p=>p.sha256).sort();
-  for(let i=0;i<attempts;i++){
+  const deadline=Date.now()+120000;
+  let lastState;
+  for(let i=0;i<attempts && Date.now()<deadline;i++){
     try {
-      await checkGuest();
-      const {stdout}=await client.exec(['shell','pm','path',pkg],{timeout:10000});
-      const paths=String(stdout).trim().split(/\r?\n/).filter(Boolean);
+      const state=await readPackageState(client,pkg,{checkGuest});
+      const paths=state.paths;
+      if(state.status!==lastState){
+        lastState=state.status;
+        onDiagnostic('Commit verification package state: '+state.status);
+      }
       // Restrict every remote path to literal /data/app APK names.
-      if(paths.length===expected.length && paths.every(p=>/^package:\/data\/app\/[A-Za-z0-9_./=~+-]+\.apk$/.test(p)&&!p.includes('/../')&&!p.includes('/./')) &&
+      if(state.status==='present' && paths.length===expected.length &&
+        paths.every(p=>/^\/data\/app\/[A-Za-z0-9_./=~+-]+\.apk$/.test(p)&&!p.includes('/../')&&!p.includes('/./')) &&
         new Set(paths).size===paths.length){
         const actual=[];
         for(const entry of paths){
           await checkGuest();
-          const file=entry.slice('package:'.length);
+          const file=entry;
           const result=await client.exec(['shell','sha256sum',file],{timeout:120000});
           const match=/^([a-fA-F0-9]{64})[ \t]+\*?([^\r\n]+)$/.exec(String(result.stdout).trim());
-          if(!match || match[2]!==file)return false;
+          if(!match || match[2]!==file){onDiagnostic('Commit verification: APK digest response invalid');return false;}
           actual.push(match[1].toLowerCase());
         }
         await checkGuest();
-        return JSON.stringify(actual.sort())===JSON.stringify(expected);
+        const same=JSON.stringify(actual.sort())===JSON.stringify(expected);
+        onDiagnostic('Commit verification APK digest: '+(same?'match':'mismatch'));
+        return same;
       }
     }catch(error){
       if(!transportInterrupted(error))throw error;
+      if(lastState!=='transport-interrupted'){
+        lastState='transport-interrupted';
+        onDiagnostic('Commit verification: ADB interrupted; retrying read-only probe');
+      }
     }
-    if(i+1<attempts)await pause(3000);
+    if(i+1<attempts && Date.now()<deadline)await pause(3000);
   }
   return false;
 }
 
-async function installSession(client, parts, { pkg, replace, grant, checkGuest, recoverWrite, recoverCommit, write = writePart }) {
+function diagnosticError(error) {
+  // Keep actual remote output and exit status even when ADB supplied no text.
+  const raw=String(error?.raw || error?.message || error || 'No response').replace(/[\r\n]+/g,' ').trim();
+  return redactText('code='+String(error?.code??'unknown')+'; '+(raw||'No response')).slice(0,420);
+}
+
+async function installSession(client, parts, { pkg, replace, grant, checkGuest, recoverWrite, recoverCommit, onDiagnostic=()=>{}, write = writePart }) {
   if (!validPackageName(pkg) || !parts.length || parts.some(p =>
     !Number.isSafeInteger(p.bytes) || p.bytes < 1 || !/^[a-f0-9]{64}$/.test(p.sha256)))
     throw Error('Invalid approved Android installation');
@@ -151,16 +171,27 @@ async function installSession(client, parts, { pkg, replace, grant, checkGuest, 
     if (result !== 'Success') throw Error(result.slice(0, 400));
   } catch (error) {
     const detail = String(error.raw || error.message);
+    onDiagnostic('Install '+(commitSent?'commit':'write')+' failure: '+diagnosticError(error));
     const tag = /INSTALL_(?:FAILED|PARSE_FAILED)_[A-Z_]+/.exec(detail)?.[0];
     const rejected = /^Failure\s*\[\s*INSTALL_(?:FAILED|PARSE_FAILED)_[A-Z_]+\b/m.test(detail);
     if (commitSent && !rejected) {
       // No replay or abandonment after submission. Only exact installed-byte
       // evidence on the same guest can reconcile a new install; updates and
       // permission-grant requests require an explicit commit response.
-      if (!replace && !grant && recoverCommit && await recoverCommit()) return {reconciled:true};
-      const diagnostic = detail.replace(/[\r\n]+/g,' ').slice(0,400);
+      let recoveryFailure='';
+      if(!replace && !grant && recoverCommit){
+        try {
+          if(await recoverCommit())return {reconciled:true};
+          recoveryFailure='; approved APK not confirmed before timeout or digest mismatch';
+        }catch(recoveryError){
+          recoveryFailure='; recovery check: '+diagnosticError(recoveryError);
+          onDiagnostic('Commit verification failure: '+diagnosticError(recoveryError));
+        }
+      }
+      const diagnostic=diagnosticError(error);
+      // Preserve the original commit failure even if the read-only probe fails.
       throw Error('Check the package in this Profile before retrying. Android commit result: ' +
-        pkg + ' (session ' + id + '): ' + diagnostic, { cause: error });
+        pkg + ' (session ' + id + '): ' + diagnostic + recoveryFailure, { cause:error });
     }
     const interrupted = transportInterrupted(error);
     const reconnected = !commitSent && interrupted && recoverWrite && await recoverWrite();
@@ -172,7 +203,7 @@ async function installSession(client, parts, { pkg, replace, grant, checkGuest, 
     if (reconnected && abandoned) {
       // The old, uncommitted session is gone. Rehash the approved files in a fresh
       // session once. Omitting recoverWrite prevents a second automatic recovery.
-      return installSession(client, parts, {pkg, replace, grant, checkGuest, recoverCommit, write});
+      return installSession(client, parts, {pkg, replace, grant, checkGuest, recoverCommit, onDiagnostic, write});
     }
     const reason = {
       INSTALL_FAILED_VERIFICATION_FAILURE: /integrity verification timed out/i.test(detail)

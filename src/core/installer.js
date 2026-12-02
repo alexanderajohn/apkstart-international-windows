@@ -153,6 +153,7 @@ class Installer {
     if (rt.engine === 'emulator') this.runtime.emulator.invalidateSnapshot();
     await installSession(client, parts, { pkg: meta.package, replace: replace && staged.package === meta.package,
       grant: autoGrantEnabled(store.getSettings()), checkGuest,
+      onDiagnostic: message=>onProgress({stage:'install-diagnostic',message}),
       recoverWrite: owner && (async () => {
         if (!await waitForOwnedReconnect(client,store.profiles,expectedProfileId,owner)) return false;
         onProgress({stage:'install-reconnect',message:'Android reconnected to the same Profile during APK transfer.'});
@@ -161,7 +162,8 @@ class Installer {
       recoverCommit: owner && (async () => {
         onProgress({stage:'install-reconnect',message:'Android commit reply interrupted. Checking the original Profile and approved APK bytes.'});
         if (!await waitForInstallReady(client,checkGuest)) return false;
-        const verified=await confirmInstalledParts(client,parts,{pkg:meta.package,checkGuest});
+        const verified=await confirmInstalledParts(client,parts,{pkg:meta.package,checkGuest,
+          onDiagnostic:message=>onProgress({stage:'install-diagnostic',message})});
         if(verified)onProgress({stage:'install-reconnect',message:'Approved APK bytes verified on the original Android Profile; no installation replayed.'});
         return verified;
       }) });
