@@ -9,7 +9,7 @@ const path = require('path');
 const { sha256File } = require('./smartcheck');
 const { shortcutIdentity } = require('./shortcut-profile');
 const { readOwner, verifyOwner, waitForOwnedReconnect } = require('./runtime-owner');
-const { installSession } = require('./install-session');
+const { installSession, waitForInstallReady, confirmInstalledParts } = require('./install-session');
 const store = require('./store');
 const { autoGrantEnabled } = require('./permission-policy');
 const { parseApk } = require('./apk');
@@ -132,6 +132,11 @@ class Installer {
     const checkGuest = () => rt.engine === 'emulator'
       ? verifyOwner(client, store.profiles, expectedProfileId, owner)
       : assertProfileGuest({ expectedProfileId, getProfileId: () => store.profiles.currentId(), client, serial, engine: rt.engine });
+    if (owner) {
+      onProgress({stage:'runtime',message:'Waiting for a stable Android package manager…'});
+      if (!await waitForInstallReady(client,checkGuest))
+        throw Error('Android Package Manager is not stable. Check the runtime connection before retrying.');
+    }
     await checkGuest();
     const existing = store.getApp(meta.package);
     const parts = bundle ? bundle.parts : [{path:filePath, bytes:staged.bytes, sha256:staged.sha256}];
@@ -152,7 +157,16 @@ class Installer {
         if (!await waitForOwnedReconnect(client,store.profiles,expectedProfileId,owner)) return false;
         onProgress({stage:'install-reconnect',message:'Android reconnected to the same Profile during APK transfer.'});
         return true;
+      }),
+      recoverCommit: owner && (async () => {
+        onProgress({stage:'install-reconnect',message:'Android commit reply interrupted. Checking the original Profile and approved APK bytes.'});
+        if (!await waitForInstallReady(client,checkGuest)) return false;
+        const verified=await confirmInstalledParts(client,parts,{pkg:meta.package,checkGuest});
+        if(verified)onProgress({stage:'install-reconnect',message:'Approved APK bytes verified on the original Android Profile; no installation replayed.'});
+        return verified;
       }) });
+    if(owner && !await waitForInstallReady(client,checkGuest))
+      throw Error('Android install was submitted but the original Profile is not ready. Check its package status before retrying.');
     await checkGuest();
     if (!await client.isInstalled(meta.package))
       throw Error('Android committed the install but package files could not be confirmed. Check this Profile before retrying.');

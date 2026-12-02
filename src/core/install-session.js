@@ -58,7 +58,78 @@ async function writePart(client, session, index, part, platform = process.platfo
   }
 }
 
-async function installSession(client, parts, { pkg, replace, grant, checkGuest, recoverWrite, write = writePart }) {
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function transportInterrupted(error) {
+  return ['ADB_DISCONNECTED','ADB_WRITE_INTERRUPTED','EPIPE','ECONNRESET','EOF',255].includes(error?.code) ||
+    /device offline|device .*not found|no devices\/emulators found|closed transport|connection reset|unexpected EOF/i.test(String(error?.raw || error?.message || ''));
+}
+
+// A boot-completed property alone does not mean Package Manager is stable.
+// Require consecutive read-only probes on the original, authorized guest.
+async function waitForInstallReady(client, checkGuest, {attempts=20, pause=sleep, consecutive=3}={}) {
+  let stable=0;
+  for(let i=0;i<attempts;i++) {
+    let ready=false;
+    try { await checkGuest(); }
+    catch(error) {
+      if (!transportInterrupted(error)) throw error;
+      stable=0;
+      if(i+1<attempts) await pause(2000);
+      continue;
+    }
+    try {
+      const {stdout}=await client.exec(['shell','getprop sys.boot_completed; pm path android'],{timeout:10000});
+      const lines=String(stdout).trim().split(/\r?\n/);
+      ready=lines[0]==='1' && lines.slice(1).some(line=>/^package:\/[^\r\n]+\.apk$/.test(line));
+    } catch (_) { /* read-only Package Manager probe; try again within the bound */ }
+    if(ready) {
+      try { await checkGuest(); }
+      catch(error) { if(!transportInterrupted(error))throw error; ready=false; }
+    }
+    stable=ready?stable+1:0;
+    if(stable>=consecutive)return true;
+    if(i+1<attempts)await pause(2000);
+  }
+  return false;
+}
+
+// An unanswered commit is never replayed. On a new installation without
+// permission auto-grants, prove the desired package bytes are already present.
+// Name, version or pm path alone cannot distinguish a different signed APK.
+async function confirmInstalledParts(client, parts, {pkg,checkGuest,attempts=8,pause=sleep}={}) {
+  if(!validPackageName(pkg) || !Array.isArray(parts) || !parts.length ||
+    parts.some(p=>!/^[a-f0-9]{64}$/.test(p.sha256)))return false;
+  const expected=parts.map(p=>p.sha256).sort();
+  for(let i=0;i<attempts;i++){
+    try {
+      await checkGuest();
+      const {stdout}=await client.exec(['shell','pm','path',pkg],{timeout:10000});
+      const paths=String(stdout).trim().split(/\r?\n/).filter(Boolean);
+      // Restrict every remote path to literal /data/app APK names.
+      if(paths.length===expected.length && paths.every(p=>/^package:\/data\/app\/[A-Za-z0-9_./=~+-]+\.apk$/.test(p)&&!p.includes('/../')&&!p.includes('/./')) &&
+        new Set(paths).size===paths.length){
+        const actual=[];
+        for(const entry of paths){
+          await checkGuest();
+          const file=entry.slice('package:'.length);
+          const result=await client.exec(['shell','sha256sum',file],{timeout:120000});
+          const match=/^([a-fA-F0-9]{64})[ \t]+\*?([^\r\n]+)$/.exec(String(result.stdout).trim());
+          if(!match || match[2]!==file)return false;
+          actual.push(match[1].toLowerCase());
+        }
+        await checkGuest();
+        return JSON.stringify(actual.sort())===JSON.stringify(expected);
+      }
+    }catch(error){
+      if(!transportInterrupted(error))throw error;
+    }
+    if(i+1<attempts)await pause(3000);
+  }
+  return false;
+}
+
+async function installSession(client, parts, { pkg, replace, grant, checkGuest, recoverWrite, recoverCommit, write = writePart }) {
   if (!validPackageName(pkg) || !parts.length || parts.some(p =>
     !Number.isSafeInteger(p.bytes) || p.bytes < 1 || !/^[a-f0-9]{64}$/.test(p.sha256)))
     throw Error('Invalid approved Android installation');
@@ -85,10 +156,13 @@ async function installSession(client, parts, { pkg, replace, grant, checkGuest, 
     const tag = /INSTALL_(?:FAILED|PARSE_FAILED)_[A-Z_]+/.exec(detail)?.[0];
     const rejected = /^Failure\s*\[\s*INSTALL_(?:FAILED|PARSE_FAILED)_[A-Z_]+\b/m.test(detail);
     if (commitSent && !rejected) {
-      // Android may still complete the submitted session after adb disconnects.
-      // An unanswered commit is never safe to abandon or replay.
+      // No replay or abandonment after submission. Only exact installed-byte
+      // evidence on the same guest can reconcile a new install; updates and
+      // permission-grant requests require an explicit commit response.
+      if (!replace && !grant && recoverCommit && await recoverCommit()) return {reconciled:true};
+      const diagnostic = detail.replace(/[\r\n]+/g,' ').slice(0,400);
       throw Error('Check the package in this Profile before retrying. Android commit result: ' +
-        pkg + ' (session ' + id + '): ' + detail.slice(0, 400), { cause: error });
+        pkg + ' (session ' + id + '): ' + diagnostic, { cause: error });
     }
     const interrupted = ['ADB_WRITE_INTERRUPTED','EPIPE','ECONNRESET','EOF'].includes(error.code);
     const reconnected = !commitSent && interrupted && recoverWrite && await recoverWrite();
@@ -100,7 +174,7 @@ async function installSession(client, parts, { pkg, replace, grant, checkGuest, 
     if (reconnected && abandoned) {
       // The old, uncommitted session is gone. Rehash the approved files in a fresh
       // session once. Omitting recoverWrite prevents a second automatic recovery.
-      return installSession(client, parts, {pkg, replace, grant, checkGuest, write});
+      return installSession(client, parts, {pkg, replace, grant, checkGuest, recoverCommit, write});
     }
     const reason = {
       INSTALL_FAILED_VERIFICATION_FAILURE: /integrity verification timed out/i.test(detail)
@@ -117,4 +191,4 @@ async function installSession(client, parts, { pkg, replace, grant, checkGuest, 
     throw error;
   }
 }
-module.exports = { installSession, writePart };
+module.exports = { installSession, writePart, waitForInstallReady, confirmInstalledParts };

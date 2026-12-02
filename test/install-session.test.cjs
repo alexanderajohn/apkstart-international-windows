@@ -166,3 +166,52 @@ test('loss of the install-commit reply preserves the submitted session and ident
     assert.deepEqual(commands.map(args => args[0]), ['install-create', 'install-commit']);
   }
 });
+
+
+test('install readiness requires consecutive successful probes and refuses identity changes', async()=>{
+ const {waitForInstallReady}=require('../src/core/install-session');
+ const responses=['1','1\npackage:/system/framework/framework-res.apk','0','1\npackage:/system/framework/framework-res.apk','1\npackage:/system/framework/framework-res.apk','1\npackage:/system/framework/framework-res.apk'];
+ let count=0;
+ const client={exec:async()=>({stdout:responses[count++]})};
+ assert.equal(await waitForInstallReady(client,async()=>{},{attempts:6,pause:async()=>{}}),true);
+ assert.equal(count,6);
+ assert.equal(await waitForInstallReady({exec:async()=>({stdout:'1'})},async()=>{},{attempts:2,pause:async()=>{}}),false);
+ await assert.rejects(waitForInstallReady(client,async()=>{throw Error('Android boot identity changed');},{pause:async()=>{}}),/boot identity/);
+});
+
+test('commit recovery verifies every approved APK digest, never trusts name or paths alone',async()=>{
+ const {confirmInstalledParts}=require('../src/core/install-session');
+ const a='/data/app/~~foo/com.example.app-abc==/base.apk',b='/data/app/~~foo/com.example.app-abc==/split_config.x86_64.apk';
+ const parts=[{sha256:'a'.repeat(64)},{sha256:'b'.repeat(64)}];
+ let paths='package:'+a+'\npackage:'+b, hashes=['a','b'], commands=[];
+ const client={exec:async args=>{
+   commands.push(args);
+   if(args[1]==='pm')return {stdout:paths};
+   return {stdout:hashes[args[2]===a?0:1].repeat(64)+'  '+args[2]};
+ }};
+ const run=()=>confirmInstalledParts(client,parts,{pkg:'com.example.app',checkGuest:async()=>{},attempts:1,pause:async()=>{}});
+ assert.equal(await run(),true);
+ hashes=['a','c'];assert.equal(await run(),false);
+ paths='package:'+a;assert.equal(await run(),false);
+ paths='package:'+a+'\npackage:/data/app/evil;rm.apk';commands=[];assert.equal(await run(),false);
+ assert.equal(commands.length,1);
+ paths='package:'+a+'\npackage:'+b;
+ await assert.rejects(confirmInstalledParts(client,parts,{pkg:'com.example.app',checkGuest:async()=>{throw Error('wrong Profile');}}),/wrong Profile/);
+});
+
+test('unanswered commit reconciles only verified fresh installs, never submits another commit',async()=>{
+ for(const mode of ['verified','mismatch','update','grant','explicit-rejection']){
+   let recovery=0;const commands=[];
+   const client={exec:async args=>{
+     commands.push(args[2]);
+     if(args[2]==='install-create')return {stdout:'Success: created install session [91]'};
+     if(args[2]==='install-commit')throw Error(mode==='explicit-rejection'?'Failure [INSTALL_FAILED_ALREADY_EXISTS]':'transport closed');
+     return {stdout:'Success'};
+   }};
+   const run=installSession(client,[{bytes:1,sha256:'a'.repeat(64)}],{pkg:'com.example.app',replace:mode==='update',grant:mode==='grant',checkGuest:async()=>{},write:async()=>{},recoverCommit:async()=>{recovery++;return mode==='verified';}});
+   if(mode==='verified')assert.deepEqual(await run,{reconciled:true});
+   else await assert.rejects(run,/Check the package|INSTALL_FAILED_ALREADY_EXISTS/);
+   assert.deepEqual(commands,mode==='explicit-rejection'?['install-create','install-commit','install-abandon']:['install-create','install-commit']);
+   assert.equal(recovery,['verified','mismatch'].includes(mode)?1:0);
+ }
+});
