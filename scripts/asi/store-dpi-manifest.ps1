@@ -46,7 +46,15 @@ function Shape([System.Xml.XmlElement]$Element) {
 $before=Join-Path $evidenceFull 'before.manifest.xml'
 $edited=Join-Path $evidenceFull 'requested.manifest.xml'
 $after=Join-Path $evidenceFull 'embedded.manifest.xml'
-$originalHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+# Hash using the .NET runtime directly; no PowerShell Utility module dependency.
+function File-Sha256([string]$File) {
+  $stream=[System.IO.File]::OpenRead($File)
+  $sha=[System.Security.Cryptography.SHA256]::Create()
+  try { return [System.BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') }
+  finally { $sha.Dispose(); $stream.Dispose() }
+}
+Write-Output ("Store DPI manifest helper PowerShell " + $PSVersionTable.PSVersion)
+$originalHash=File-Sha256 $exe
 Invoke-Mt @('-nologo',"-inputresource:$exe;#1","-out:$before")
 $d=Read-Xml $before
 $legacy=@($d.SelectNodes("//*[local-name()='dpiAware']"))
@@ -66,7 +74,7 @@ $actualShape=Shape $actual.DocumentElement | ConvertTo-Json -Depth 100 -Compress
 if ($actualShape -cne $desiredShape) {throw 'Embedded manifest differs from the requested change'}
 $actualModern=@($actual.SelectNodes("//*[local-name()='dpiAwareness']"))
 if ($actualModern.Count -ne 1 -or $actualModern[0].NamespaceURI -cne 'http://schemas.microsoft.com/SMI/2016/WindowsSettings' -or $actualModern[0].InnerText -cne 'PerMonitorV2, PerMonitor') {throw 'Modern DPI declaration did not embed correctly'}
-$hash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+$hash=File-Sha256 $exe
 if ($hash -ceq $originalHash) {throw 'Executable bytes did not change'}
 [ordered]@{legacy='true/pm';modern='PerMonitorV2, PerMonitor';beforeSha256=$originalHash;afterSha256=$hash;tool=(Get-Item -LiteralPath $mt).VersionInfo.FileVersion;verified=$true} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidenceFull 'dpi-build.json') -Encoding UTF8
 Write-Output 'STORE_DPI_MANIFEST_EMBEDDED_AND_VERIFIED'

@@ -73,6 +73,13 @@ jobs:
           $p = @(Get-ChildItem -LiteralPath 'dist/store-preview' -Filter '*.msix' -File)
           if ($p.Count -ne 1) { throw 'Expected one MSIX' }
           ./scripts/asi/store-install-smoke.ps1 -Package $p[0].FullName -RunWack
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: Store-DPI-build-diagnostics
+          path: dist/store-preview/dpi-evidence/
+          if-no-files-found: warn
+          retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
