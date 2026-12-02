@@ -430,3 +430,26 @@ test('repeat embed reuses only an owned framebuffer under the same host before t
  assert.match(source,/FindEmbeddedEmulator\(_host, previous\);\s*if \(_emu == IntPtr.Zero\)\s*\{\s*_emu = FindEmulator\(\)/);
  assert.ok(source.includes('bool ok = AttachedToHost(_emu, _host);'));
 });
+
+
+test('runtime boot, recovery and shortcut progress are translated for English and Vietnamese',()=>{
+ const {t}=require('../src/ui/i18n/translator');
+ const source=[
+  '未匹配到任何驱动，按默认参数启动',
+  '启动运行时（第 1/4 次：software / 硬件加速）…',
+  '启动运行时（第 2/4 次：关闭加速的软件模拟（慢，但兼容性最好））…',
+  '正在开机… 127s',
+  '运行时就绪（142s，software / 硬件加速）',
+  '正在创建桌面快捷方式…',
+  '虚拟机网络就绪（10.0.2.16）',
+  '正在打开应用…',
+  '快捷方式创建失败：未知错误',
+  'Android 内核已启动，等待系统服务就绪…（14s）'
+ ];
+ for(const v of source)for(const lang of ['en','vi'])
+  assert.doesNotMatch(t(v,lang),/[\u3400-\u9fff]/u,lang+': '+v);
+ assert.equal(t('Waiting for a stable Android package manager…','vi'),'Đang chờ trình quản lý gói Android ổn định…');
+ assert.equal(t('Installing Android app…','zh-CN'),'正在安装安卓应用…');
+ assert.equal(t('Fossify Calculator','vi'),'Fossify Calculator');
+ assert.equal(t('应用自定义名称','en'),'应用自定义名称');
+});

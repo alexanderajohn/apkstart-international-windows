@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, feature/international-foundation, fix/rc2-first-run-i18n]
+    branches: [main, feature/international-foundation, fix/rc2-first-run-i18n, fix/rc2-release-gate]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -82,7 +82,7 @@ jobs:
 
   preview:
     name: Build Windows developer preview (no Android runtime)
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/international-foundation' || github.ref == 'refs/heads/fix/rc2-first-run-i18n'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/international-foundation' || github.ref == 'refs/heads/fix/rc2-first-run-i18n' || github.ref == 'refs/heads/fix/rc2-release-gate'
     needs: test
     outputs:
       provenance_artifact_id: ${{ steps.provenance_upload.outputs.artifact-id }}
@@ -399,3 +399,94 @@ jobs:
             gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml"
           done
           echo 'Both newly built preview files verified. Existing RC1 release unchanged; no Authenticode signing performed.' >> "$GITHUB_STEP_SUMMARY"
+
+  rc2-release-gate:
+    name: Verify exact RC2 Setup with real Android and APK
+    if: github.ref == 'refs/heads/fix/rc2-release-gate' && github.repository == 'alexanderajohn/apkstart-international-windows'
+    needs: preview
+    runs-on: windows-2025
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ApkStart-International-Windows-Setup-preview
+          path: ${{ runner.temp }}/rc2-gate-package
+      - name: Verify Setup digest and revision before installing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $package=Join-Path $env:RUNNER_TEMP 'rc2-gate-package'
+          $setup=@(Get-ChildItem -LiteralPath $package -Filter '*-Setup.exe' -File)
+          if ($setup.Count -ne 1) {throw 'Expected exactly one CI-tested Setup'}
+          $record=Get-Content -Raw (Join-Path $package 'candidate-files.json') | ConvertFrom-Json
+          if ($record.revision -cne $env:GITHUB_SHA) {throw 'Candidate revision differs from this run'}
+          $hash=(Get-FileHash -LiteralPath $setup[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Content -Raw (Join-Path $package 'SHA256SUMS')).Trim() -cne "$hash  $($setup[0].Name)") {throw 'Setup checksum mismatch'}
+          "ASI_GATE_PACKAGE=$package" >> $env:GITHUB_ENV
+          "ASI_GATE_SETUP_HASH=$hash" >> $env:GITHUB_ENV
+      - name: Verify Fossify Calculator fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $dir=New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'guest-fixtures')
+          $apk=Join-Path $dir.FullName 'calculator.apk'
+          Invoke-WebRequest -Uri 'https://github.com/FossifyOrg/Calculator/releases/download/1.4.0/calculator-10-foss-release.apk' -OutFile $apk
+          if ((Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant() -cne '7c5443c22d6d62c67dfe80df33ea9161ff0fa440f92590bcb45d7008b57613ed') {throw 'Unexpected fixture digest'}
+          $signer=Get-ChildItem "$env:ANDROID_HOME/build-tools" -Recurse -Filter apksigner.jar | Select-Object -First 1
+          if (!$signer) {throw 'Runner APK signature verifier is missing'}
+          java -jar $signer.FullName verify --verbose --print-certs $apk
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - name: Install the actual RC2 Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {throw 'Requires a disposable hosted runner'}
+          $setup=@(Get-ChildItem -LiteralPath $env:ASI_GATE_PACKAGE -Filter '*-Setup.exe' -File)
+          if ($setup.Count -ne 1) {throw 'Expected exactly one Setup'}
+          $target=Join-Path $env:RUNNER_TEMP 'asi-rc2-installed'
+          $process=Start-Process -FilePath $setup[0].FullName -ArgumentList @('/S',"/D=$target") -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or !(Test-Path (Join-Path $target 'ApkStart International.exe'))) {throw 'Setup install failed'}
+          "ASI_INSTALLED_EXE=$(Join-Path $target 'ApkStart International.exe')" >> $env:GITHUB_ENV
+      - name: Download Android SDK in ApkStart and open real APK through Windows
+        shell: powershell
+        env:
+          ASI_RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          ./scripts/asi/windows-shell-smoke.ps1 -Executable $env:ASI_INSTALLED_EXE -InstallLiveApk -UseInstalledRegistration -FreshRuntime -Fixture calculator
+      - name: Verify final desktop evidence and retain exact tested Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $report=Join-Path $env:RUNNER_TEMP 'desktop-evidence.json'
+          $record=Get-Content -Raw $report | ConvertFrom-Json
+          if (!$record.complete -or $record.revision -cne $env:GITHUB_SHA -or !$record.freshRuntime) {throw 'Incomplete or stale real APK evidence'}
+          foreach ($phase in @('Acquired fresh Android SDK components through application provisioning','Verified automatic launch after approved installation, before opening any shortcut','Opened original shortcut and observed the visible app window','Verified maximize, restore and minimize with the real title bar','Observed installed Android Activity in the foreground','Closed and reopened the installed Android app from the original shortcut')) {
+            if ($record.phases -notcontains $phase) {throw "Missing required evidence: $phase"}
+          }
+          $setup=@(Get-ChildItem -LiteralPath $env:ASI_GATE_PACKAGE -Filter '*-Setup.exe' -File)
+          if ($setup.Count -ne 1 -or (Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:ASI_GATE_SETUP_HASH) {throw 'Tested Setup bytes changed'}
+          Copy-Item -LiteralPath $report -Destination $env:ASI_GATE_PACKAGE
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: ApkStart-International-RC2-verified-Setup
+          path: ${{ runner.temp }}/rc2-gate-package/
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc2-release-gate-desktop-evidence
+          path: ${{ runner.temp }}/desktop-evidence.json
+          retention-days: 14
+          if-no-files-found: warn

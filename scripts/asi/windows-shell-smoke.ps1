@@ -216,9 +216,9 @@ try {
         $env:ASI_SHORTCUT_DIR = Join-Path $root 'shortcuts'
         New-Item -ItemType Directory -Path $env:ASI_SHORTCUT_DIR | Out-Null
         $uiText = if ($Fixture -eq 'calculator') {
-            @{code='vi'; install='Cài vào Desktop CI'; profile='Hồ sơ'; package='Mã gói'; maximize='Phóng to'; restore='Khôi phục cửa sổ'; minimize='Thu nhỏ'}
+            @{code='vi'; install='Cài vào Desktop CI'; profile='Hồ sơ'; package='Mã gói'; maximize='Phóng to'; restore='Khôi phục cửa sổ'; minimize='Thu nhỏ'; close='Đóng'}
         } else {
-            @{code='en'; install='Install to Desktop CI'; profile='Profile'; package='Package'; maximize='Maximize'; restore='Restore window'; minimize='Minimize'}
+            @{code='en'; install='Install to Desktop CI'; profile='Profile'; package='Package'; maximize='Maximize'; restore='Restore window'; minimize='Minimize'; close='Close'}
         }
         $env:ASI_DESKTOP_LANGUAGE = $uiText.code
         $profileId = @'
@@ -319,6 +319,86 @@ console.log(id);
         if ($LASTEXITCODE -ne 0 -or !$activity) {throw "$pkg did not reach the foreground"}
         $report.activity = @($activity)[0].Line.Trim()
         Save-DesktopPhase 'Observed installed Android Activity in the foreground'
+        if ($FreshRuntime) {
+            Invoke-AppButton $handle $uiText.close
+            $deadline=[datetime]::UtcNow.AddSeconds(45)
+            do {
+                Start-Sleep -Milliseconds 500
+                $closed=![ShellWindowState]::IsWindow($handle)
+            } until ($closed -or [datetime]::UtcNow -gt $deadline)
+            if (!$closed) {throw 'The installed app window did not close'}
+            $logBefore=@(Get-Content -LiteralPath $log -Encoding UTF8).Count
+            $null=[Diagnostics.Process]::Start($openLink)
+            $deadline=[datetime]::UtcNow.AddMinutes(5)
+            do {
+                Start-Sleep -Seconds 2
+                $newLog=@(Get-Content -LiteralPath $log -Encoding UTF8 | Select-Object -Skip $logBefore)
+                $received=$newLog | Select-String -SimpleMatch "Received shortcut for $pkg in Profile $profileId" -Quiet
+                $attached=$newLog | Select-String -SimpleMatch "launch ok $pkg embed=true" -Quiet
+            } until (($received -and $attached) -or [datetime]::UtcNow -gt $deadline)
+            if (!$received -or !$attached) {throw 'Closed app did not reopen through its Profile-qualified shortcut'}
+            [int[]]$owned=@(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) | Where-Object {$_.Path -eq $exe} | ForEach-Object {$_.Id})
+            $reopened=@([ShellWindowState]::VisibleWindows($owned,$null,$label))
+            if ($reopened.Count -ne 1) {throw 'Expected one visible reopened app window'}
+            $after=Get-Content -Raw (Join-Path $env:APPDATA "apkstart-international/profiles/$profileId/runtime-owner.json") | ConvertFrom-Json
+            if ($after.profileId -ne $profileId -or $after.serial -notmatch '^emulator-\d+
+    } else {
+        $approvalApk = Join-Path $root 'approval-fixture.apk'
+        node -e "require('node:fs').writeFileSync(process.argv[1],require('./test/lib/make-apk').buildApkBytes({abis:['x86_64']}))" $approvalApk
+        if ($LASTEXITCODE -ne 0) {throw 'Could not generate the APK approval fixture'}
+        Open-Apk 'APK first launch.apk' $approvalApk 'com.example.test' 'default' 'Cancel'
+        Open-Apk 'Ứng dụng thử nghiệm có dấu.apk' $approvalApk 'com.example.test' 'default' 'Cancel'
+        foreach ($language in @(
+            @{Code='vi'; Button='Hủy'; Profile='Hồ sơ'; Package='Mã gói'},
+            @{Code='zh-CN'; Button='取消'; Profile='配置文件'; Package='包名'}
+        )) {
+            $env:ASI_TEST_LOCALE = $language.Code
+            node -e "require('./src/core/store').saveSettings({uiLocale:process.env.ASI_TEST_LOCALE})"
+            if ($LASTEXITCODE -ne 0) {throw 'Could not set the disposable UI language'}
+            Open-Apk ('APK ' + $language.Code + '.apk') $approvalApk 'com.example.test' 'default' $language.Button $language.Profile $language.Package
+        }
+    }
+    if ($UseInstalledRegistration) {
+        Set-Item -LiteralPath $extension -Value ''
+        Write-Output 'SETUP_SHELL_APK_APPROVAL_OK'
+    } else {
+    Unregister-App
+    if (Get-Handler) {throw 'Initial empty association was not restored'}
+    Set-Item -LiteralPath $extension -Value 'ASI.Test.Previous'
+    Register-App
+    Unregister-App
+    if ((Get-Handler) -ne 'ASI.Test.Previous') {throw 'Previous handler was not restored'}
+    Register-App
+    Set-Item -LiteralPath $extension -Value 'ASI.Test.LaterSelection'
+    Unregister-App
+    if ((Get-Handler) -ne 'ASI.Test.LaterSelection') {throw 'A subsequent handler choice was overwritten'}
+    Write-Output 'SHELL_HANDLER_PRESERVATION_OK'
+    }
+    if ($InstallLiveApk) {
+        $report.complete = $true
+        Save-DesktopPhase 'Verified Windows file association restoration'
+    }
+} catch {
+    if ($InstallLiveApk) {
+        $report.error = $_.Exception.Message
+        $report | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $reportPath -Encoding UTF8
+    }
+    $logs = Join-Path $env:APPDATA 'apkstart-international/logs'
+    foreach ($name in @('app.log','emulator.log')) {
+        if (Test-Path (Join-Path $logs $name)) {Get-Content (Join-Path $logs $name) -Encoding UTF8 -Tail 80 | Write-Host}
+    }
+    throw
+} finally {
+    if ((Get-Handler) -eq 'ApkStartInternational.apk') {if ($UseInstalledRegistration) {Set-Item -LiteralPath $extension -Value ''} else {Unregister-App}}
+    if ((Get-Handler) -in @('ASI.Test.Previous','ASI.Test.LaterSelection')) {Set-Item -LiteralPath $extension -Value ''}
+    Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -eq $exe } | Stop-Process -Force
+}
+) {throw 'Reopen lost Profile ownership'}
+            $activity=& $adb -s $after.serial shell dumpsys activity activities | Select-String ('topResumedActivity.*'+[regex]::Escape($pkg)+'/')
+            if ($LASTEXITCODE -ne 0 -or !$activity) {throw 'Reopened app is not in the foreground'}
+            Save-DesktopPhase 'Closed and reopened the installed Android app from the original shortcut'
+        }
         Write-Output "LIVE_DESKTOP_INSTALL_LAUNCH_OK $profileId $($owner.serial) $($report.activity)"
     } else {
         $approvalApk = Join-Path $root 'approval-fixture.apk'

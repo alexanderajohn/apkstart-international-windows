@@ -10,11 +10,11 @@ function normalize(value) {
 }
 function t(value, code) {
   const raw = String(value == null ? '' : value);
-  if (normalize(code) === 'zh-CN') return raw;
   const match = raw.match(/^(\s*)([\s\S]*?)(\s*)$/);
   const source = match[2];
   const dict = global.ASI_CATALOGS[normalize(code)] || {};
   if (Object.prototype.hasOwnProperty.call(dict, source)) return match[1] + dict[source] + match[3];
+  if (normalize(code) === 'zh-CN') return raw;
   const time = source.match(/^(\d+)\s*(分钟|小时|天)前$/);
   if (time) {
     const n = Number(time[1]);
@@ -66,7 +66,32 @@ function t(value, code) {
     const names=componentList(setup[1]);
     if(names!==null)return match[1]+(lang==='vi'?'Còn thiếu '+names+'. Chọn Thiết lập tự động nếu mục đích sử dụng SDK được phép.':'Missing '+names+'. Choose setup only for permitted SDK use.')+match[3];
   }
+  function planText(value,code) {
+    const parts=value.split(' / ');
+    if(parts.length===2 && ['硬件加速','软件模拟'].includes(parts[1]))return parts[0]+' / '+t(parts[1],code);
+    return t(value,code);
+  }
   const rules = [
+    [/^正在开机…\s*(\d+)s$/, {en:s=>'Booting Android… '+s+'s',vi:s=>'Đang khởi động Android… '+s+' giây'}],
+    [/^等待 Android 启动…\s*(\d+)s$/, {en:s=>'Waiting for Android… '+s+'s',vi:s=>'Đang chờ Android… '+s+' giây'}],
+    [/^Android 内核已启动，等待系统服务就绪…（(\d+)s）$/, {en:s=>'Android kernel started; waiting for system services… '+s+'s',vi:s=>'Kernel Android đã khởi động; đang chờ dịch vụ… '+s+' giây'}],
+    [/^Android 已就绪（(\d+)s）$/, {en:s=>'Android ready ('+s+'s)',vi:s=>'Android sẵn sàng ('+s+' giây)'}],
+    [/^启动运行时（第 (\d+)\/(\d+) 次：(.+)）…$/, {en:(n,m,p)=>'Starting Android (attempt '+n+'/'+m+': '+planText(p,'en')+')…',vi:(n,m,p)=>'Đang khởi động Android (lần '+n+'/'+m+': '+planText(p,'vi')+')…'}],
+    [/^运行时就绪（(\d+)s，(.+)）$/, {en:(s,p)=>'Android ready ('+s+'s, '+planText(p,'en')+')',vi:(s,p)=>'Android sẵn sàng ('+s+' giây, '+planText(p,'vi')+')'}],
+    [/^正在等待安卓虚拟机联网…\s*(\d+)s$/, {en:s=>'Waiting for Android network… '+s+'s',vi:s=>'Đang chờ mạng Android… '+s+' giây'}],
+    [/^Waiting for Android debugging connection \((offline|no-device|not listed|unavailable)\)$/, {en:s=>'Waiting for Android debugging connection ('+s+')',vi:s=>'Đang chờ kết nối ADB ('+({'offline':'ngoại tuyến','no-device':'không có thiết bị','not listed':'chưa tìm thấy','unavailable':'không khả dụng'}[s])+')'}],
+    [/^虚拟机网络(就绪|已恢复)（([^）]*)）$/, {en:(_,ip)=>'Android network ready'+(ip?' ('+ip+')':''),vi:(_,ip)=>'Mạng Android sẵn sàng'+(ip?' ('+ip+')':'')}],
+    [/^快捷方式创建失败：(.+)$/, {en:()=> 'Shortcut creation failed. Export diagnostics for details.',vi:()=> 'Không tạo được lối tắt. Hãy xuất báo cáo chẩn đoán.'}],
+    [/^显示适配跳过：(.+)$/, {en:()=> 'Display adjustment skipped. See diagnostics.',vi:()=> 'Đã bỏ qua điều chỉnh hiển thị. Xem chẩn đoán.'}],
+    [/^自动重连 Wi-Fi 失败：(.+)$/, {en:()=> 'Wi-Fi reconnection failed. See diagnostics.',vi:()=> 'Kết nối lại Wi-Fi thất bại. Xem chẩn đoán.'}],
+    [/^驱动加载失败（已忽略，按默认参数启动）：(.+)$/, {en:()=> 'Driver loading failed. Starting with default settings.',vi:()=> 'Không tải được driver. Khởi động với cấu hình mặc định.'}],
+    [/^有 (\d+) 个驱动文件没加载成功（设置 → 驱动 里能看到原因）$/, {en:n=>n+' driver file(s) failed to load. Check Settings → Drivers.',vi:n=>n+' tệp driver không tải được. Kiểm tra Cài đặt → Driver.'}],
+    [/^驱动把渲染后端固定为 (.+)$/, {en:v=>'Driver selects graphics backend '+v,vi:v=>'Driver chọn bộ dựng đồ họa '+v}],
+    [/^应用启动后退出（第 (\d+) 次），正在自动重试…$/, {en:n=>'App exited (attempt '+n+'). Retrying…',vi:n=>'Ứng dụng đã thoát (lần '+n+'). Đang thử lại…'}],
+    [/^创建 (\d+(?:\.\d+)?)GB 虚拟磁盘…$/, {en:n=>'Creating '+n+' GB virtual disk…',vi:n=>'Đang tạo đĩa ảo '+n+' GB…'}],
+    [/^首次启动：正在展开系统镜像 (.+)（约 1 分钟，只需一次）$/, {en:n=>'Extracting system image '+n+' (one-time setup)…',vi:n=>'Đang giải nén ảnh hệ thống '+n+' (chỉ lần đầu)…'}],
+    [/^运行时已退出（code=([^）]+)）$/, {en:v=>'Android runtime exited (code='+v+')',vi:v=>'Android Runtime đã thoát (mã='+v+')'}],
+
     [/^安装失败[:：](.+)$/, {en:v=>'Installation failed: '+v,vi:v=>'Cài đặt thất bại: '+v}],
     [/^启动失败[:：](.+)$/, {en:v=>'Startup failed: '+v,vi:v=>'Khởi động thất bại: '+v}],
     [/^(.+) 已安装，桌面快捷方式已创建$/, {en:v=>v+' installed; desktop shortcut created',vi:v=>'Đã cài '+v+'; đã tạo lối tắt trên desktop'}],
