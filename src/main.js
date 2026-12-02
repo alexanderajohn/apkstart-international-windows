@@ -22,6 +22,8 @@ const ipcMain = {
 };
 
 const store = require('./core/store');
+const {t:translateSystem} = require('./ui/i18n/translator');
+function localText(text) { return translateSystem(text, store.getSettings().uiLocale || app.getLocale()); }
 const { Runtime } = require('./core/engine');
 const { inspectRuntime } = require('./core/runtime-readiness');
 const { PerformanceMonitor } = require('./core/performance-monitor');
@@ -599,12 +601,29 @@ async function toggleDisplayMode() {
 
 /** 首次运行把 adb / emulator / 系统镜像一次装完，不再分 1~5 步 */
 let deploying = false;
-async function autoDeploy({ force = false } = {}) {
-  if (backupBusy) return {ok:false,error:'backup-busy'};
-  if (deploying) return {ok:false,error:'deployment-busy'};
-  // Respect the automatic-acquisition preference. An explicit setup request
-  // may retry while background acquisition is enabled.
-  if (!store.getSettings().autoDeploy) return {ok:false,error:'automatic-disabled'};
+let deploymentTask = null;
+function autoDeploy({ force = false, manual = false } = {}) {
+  if (backupBusy || store.profileSwitching) return Promise.resolve({ok:false,error:'backup-busy'});
+  if (deploymentTask) return deploymentTask;
+  if (!manual && !store.getSettings().autoDeploy) return Promise.resolve({ok:false,error:'automatic-disabled'});
+  const task = deployComponents({force});
+  deploymentTask = task;
+  const clear = () => { if (deploymentTask === task) deploymentTask = null; };
+  task.then(clear,clear);
+  return task;
+}
+async function requestManualSetup() {
+  if (deploymentTask) return deploymentTask;
+  const answer = await dialog.showMessageBox(mainWindow || undefined, {
+    type:'question',title:localText('安装 Android 组件'),
+    message:localText('需要从 Google 下载 Android SDK 组件。'),
+    detail:localText('仅在符合 Android SDK 许可条款的情况下继续。下载需要网络和足够的磁盘空间，不会删除现有 Android 数据。'),
+    buttons:[localText('取消'),localText('下载并安装')],defaultId:0,cancelId:0,noLink:true
+  });
+  if (answer.response !== 1) return {ok:false,canceled:true};
+  return autoDeploy({force:true,manual:true});
+}
+async function deployComponents({force = false} = {}) {
   // 下载失败冷却：以前只要 checkEnv() 还缺组件，每次启动 ApkStart 都会重新
   // 拉一遍 1.5GB 的运行时包，用户看到的就是「一直重复下载」。
   // 失败后记一个时间戳，30 分钟内不再自动重试；用户手动点「一键部署」时
@@ -622,28 +641,36 @@ async function autoDeploy({ force = false } = {}) {
     if (typeof splashProgress === 'function') splashProgress(p);
   };
   let succeeded = false;
+  let component = 'preflight';
   try {
     const env = await runtime.provisioner.checkEnv();
     if (!env.adb.ok) {
+      component = 'adb';
+      appLog('Runtime setup stage: '+component);
       progress({ message: '正在准备 adb…' });
       await runtime.provisioner.installAdb(progress);
     }
     if (!env.emulator.ok) {
+      component = 'emulator';
+      appLog('Runtime setup stage: '+component);
       progress({ message: '正在准备 Android 运行时…' });
       await runtime.provisioner.installEmulator(progress);
     }
     if (!env.sysimg.ok) {
+      component = 'system-image';
+      appLog('Runtime setup stage: '+component);
       progress({ message: '正在准备 Android 系统镜像…' });
       await runtime.provisioner.installSystemImage(progress);
     }
+    component = 'verification';
     const after = await runtime.provisioner.checkEnv();
     succeeded = !!(after.adb.ok && after.emulator.ok && after.sysimg.ok);
     if(!succeeded)appLog('Runtime setup incomplete after component verification');
-    return {ok:succeeded,error:succeeded?undefined:'components-incomplete'};
+    return {ok:succeeded,error:succeeded?undefined:'components-incomplete',component:succeeded?undefined:component};
   } catch (e) {
     const detail=require('./core/diagnostic-privacy').redactText(e.message).replace(/[\r\n]+/g,' ').slice(0,600);
-    appLog('Runtime setup failed: '+detail);
-    return {ok:false,error:e.message};
+    appLog('Runtime setup failed ['+component+']: '+detail);
+    return {ok:false,error:detail,component};
   } finally {
     // 只有「真失败」才进冷却；部署成功要把旧失败记录清掉。
     try {
@@ -794,7 +821,7 @@ function notify(title, body) {
   if (store.getSettings().notifyOnInstall === false) return;
   try {
     const { Notification } = require('electron');
-    if (Notification.isSupported()) new Notification({ title, body, icon: nativeImage.createFromBuffer(ICON_PNG) }).show();
+    if (Notification.isSupported()) new Notification({ title:localText(title), body:localText(body), icon: nativeImage.createFromBuffer(ICON_PNG) }).show();
   } catch (_) { /* ignore */ }
 }
 
@@ -825,14 +852,14 @@ function buildTray() {
       ? ((store.getApp(currentAppPkg) || {}).label || currentAppPkg)
       : '';
     const menu = Menu.buildFromTemplate([
-      { label: '打开 ApkStart', click: () => showWindow() },
+      { label: localText('打开 ApkStart'), click: () => showWindow() },
       { type: 'separator' },
       ...(apps.length
         ? apps.map((a) => ({ label: a.label, click: () => runLaunch(a.package) }))
-        : [{ label: '还没有安装应用', enabled: false }]),
+        : [{ label: localText('还没有安装应用'), enabled: false }]),
       { type: 'separator' },
       {
-        label: hasRunning ? `关闭当前应用（${runningLabel}）` : '关闭当前应用',
+        label: localText(hasRunning ? `关闭当前应用（${runningLabel}）` : '关闭当前应用'),
         enabled: !!hasRunning,
         click: () => {
           const pkg = currentAppPkg;
@@ -842,19 +869,19 @@ function buildTray() {
         },
       },
       {
-        label: displaySettings().landscape ? '切回竖屏（需重启运行时）' : '切换横屏（需重启运行时）',
+        label: localText(displaySettings().landscape ? '切回竖屏（需重启运行时）' : '切换横屏（需重启运行时）'),
         enabled: !!currentAppPkg,
         click: () => { restartForOrientation(!displaySettings().landscape).catch(() => {}); },
       },
       {
-        label: displaySettings().mode === 'fullscreen' ? '切回竖屏窗口' : '全屏（自适应屏幕）',
+        label: localText(displaySettings().mode === 'fullscreen' ? '切回竖屏窗口' : '全屏（自适应屏幕）'),
         click: () => { toggleDisplayMode(); },
       },
-      { label: '重建桌面/开始菜单快捷方式', click: () => { installer.ensureShortcuts().catch(() => {}); } },
-      { label: '同步共享目录', click: () => sharer.sync() },
-      { label: '设置', click: () => { showWindow(); send('ui:navigate', 'settings'); } },
+      { label: localText('重建桌面/开始菜单快捷方式'), click: () => { installer.ensureShortcuts().catch(() => {}); } },
+      { label: localText('同步共享目录'), click: () => sharer.sync() },
+      { label: localText('设置'), click: () => { showWindow(); send('ui:navigate', 'settings'); } },
       {
-        label: updateInfo && updateInfo.hasUpdate ? `发现新版本 ${updateInfo.tag}` : '检查更新',
+        label: localText(updateInfo && updateInfo.hasUpdate ? `发现新版本 ${updateInfo.tag}` : '检查更新'),
         click: async () => {
           showWindow();
           send('ui:navigate', 'settings');
@@ -878,7 +905,7 @@ function buildTray() {
       },
       { type: 'separator' },
       {
-        label: '退出',
+        label: localText('退出'),
         click: async () => {
           try { appWin.close({ keepApp: true }); } catch (_) { /* ignore */ }
           quitting = true;
@@ -888,7 +915,7 @@ function buildTray() {
     ]);
     tray.setContextMenu(menu);
   };
-  tray.setToolTip('ApkStart — 安卓应用运行器');
+  tray.setToolTip(localText('ApkStart — 安卓应用运行器'));
   // Windows 托盘的惯例是单击就打开主窗口（双击当然也可以）。
   // 之前只绑了 double-click，用户单击没反应，会以为托盘图标坏了。
   // 右键才出菜单，所以这里单击直接 showWindow 不会和菜单冲突。
@@ -932,8 +959,25 @@ async function runInstall(filePath, {openAfterInstall = false} = {}) {
       send('install:cancelled',{file:filePath});
       return {ok:false,canceled:true};
     }
-    send('install:start', { file: filePath });
+    send('install:start', { file: filePath, shell:openAfterInstall });
     appLog('APK installation approved');
+    // Do not race an ongoing SDK download. APK approval alone does not
+    // authorize downloads if automatic acquisition is disabled.
+    const env = await runtime.provisioner.checkEnv();
+    if (!env.adb.ok || !env.emulator.ok || !env.sysimg.ok) {
+      send('ui:navigate', 'setup');
+      const prepared = await (deploymentTask || (store.getSettings().autoDeploy
+        ? autoDeploy({force:true}) : requestManualSetup()));
+      if (prepared?.canceled) {
+        send('install:cancelled',{file:filePath});
+        return {ok:false,canceled:true};
+      }
+      if (!prepared?.ok) {
+        const error = new Error('Android setup failed ['+(prepared?.component || 'preflight')+']: '+(prepared?.error || 'components-incomplete'));
+        error.needsSetup = 'provision';
+        throw error;
+      }
+    }
     let lastStage;
     const onProgress = progress => {
       if (progress.stage !== lastStage) {
@@ -956,7 +1000,7 @@ async function runInstall(filePath, {openAfterInstall = false} = {}) {
   } catch (e) {
     const detail = require('./core/diagnostic-privacy').redactText(e.message).replace(/[\r\n]+/g, ' ').slice(0, 500);
     appLog('APK installation failed: ' + detail);
-    send('install:error', { message: e.message, file: filePath });
+    send('install:error', { message: detail, file: filePath, needsSetup: !!e.needsSetup });
     if (e.needsSetup) send('ui:navigate', 'setup');
     // 同一条错误 8 秒内只弹一次系统通知：连续重试时不会在右下角刷屏
     const now = Date.now();
@@ -964,9 +1008,10 @@ async function runInstall(filePath, {openAfterInstall = false} = {}) {
       lastInstallErr = { msg: e.message, at: now };
       // 窗口在前台时用户已经看到界面里的提示，不必再弹系统通知
       if (!mainWindow || !mainWindow.isVisible() || mainWindow.isMinimized()) {
-        notify('安装失败', e.message.slice(0, 120));
+        notify('安装失败', '请打开 ApkStart 查看错误详情并导出诊断报告。');
       }
     }
+    if (e && typeof e === 'object') e.asiInstallReported = true;
     throw e;
   } finally {
     installBusy = null;
@@ -985,6 +1030,7 @@ async function installFromShell(filePath) {
   await runLaunch(result.app.package);
 }
 function reportShellError(error) {
+  if (error?.asiInstallReported) return;
   appLog('Shell APK request failed: ' + require('./core/diagnostic-privacy').redactText(String(error?.message || error)).replace(/[\r\n]+/g, ' ').slice(0,500));
   showWindow();
   send('toast', {type:'error', message:String(error?.message || error)});
@@ -1905,7 +1951,7 @@ function registerIpc() {
   // 选文件夹（用于把运行时/镜像/已装应用挪到非系统盘）
   ipcMain.handle('dialog:openDir', async (_e, defaultPath) => {
     const r = await dialog.showOpenDialog(mainWindow, {
-      title: '选择数据存放目录',
+      title: localText('选择数据存放目录'),
       defaultPath: defaultPath || store.DATA_DIR,
       properties: ['openDirectory', 'createDirectory'],
     });
@@ -1935,8 +1981,8 @@ function registerIpc() {
 
   ipcMain.handle('apk:pick', async () => {
     const r = await dialog.showOpenDialog(mainWindow, {
-      title: '选择要安装的 APK',
-      filters: [{ name: 'Android 应用', extensions: ['apk', 'apks', 'xapk'] }],
+      title: localText('选择要安装的 APK'),
+      filters: [{ name: localText('Android 应用'), extensions: ['apk', 'apks', 'xapk'] }],
       properties: ['openFile', 'multiSelections'],
     });
     if (r.canceled) return [];
@@ -2114,7 +2160,7 @@ function registerIpc() {
 
   ipcMain.handle('shortcut:rebuild', async () => ({ ok: true, fixed: await installer.ensureShortcuts() }));
   // 用户手动点「一键部署」时强制重试，绕过失败冷却
-  ipcMain.handle('runtime:autoDeploy', (_e, opts = {}) => autoDeploy({ force: !!opts.force }));
+  ipcMain.handle('runtime:autoDeploy', () => requestManualSetup());
   // 关闭「深度裁剪」时把被 pm disable-user 的系统包恢复回来
   ipcMain.handle('settings:restoreSystem', async () => runtime.restoreSystemApps());
   // 鼠标键位改变：只同步配置，不再无条件卸载（右键返回/滚轮可能仍需要钩子）
@@ -2190,7 +2236,7 @@ function registerIpc() {
   ipcMain.handle('drivers:import', async () => {
     const drv = require('./core/drivers');
     const r = await dialog.showOpenDialog(mainWindow, {
-      title: '选择驱动文件（.json）',
+      title: localText('选择驱动文件（.json）'),
       filters: [{ name: '驱动 JSON', extensions: ['json'] }],
       properties: ['openFile'],
     });
@@ -2210,7 +2256,7 @@ function registerIpc() {
     const overview = await driverOverview();
     const tpl = drv.templateFromHost(overview.host);
     const r = await dialog.showSaveDialog(mainWindow, {
-      title: '导出本机驱动模板',
+      title: localText('导出本机驱动模板'),
       defaultPath: path.join(drv.userDir(store), `${tpl.id}.json`),
       filters: [{ name: '驱动 JSON', extensions: ['json'] }],
     });
@@ -2472,10 +2518,10 @@ function registerIpc() {
   ipcMain.handle('app:confirm', async (_e, opts = {}) => {
     const { response } = await dialog.showMessageBox(mainWindow || undefined, {
       type: opts.type || 'question',
-      title: opts.title || '确认',
-      message: opts.message || '',
-      detail: opts.detail || '',
-      buttons: ['取消', opts.okLabel || '确定'],
+      title: localText(opts.title || '确认'),
+      message: localText(opts.message || ''),
+      detail: localText(opts.detail || ''),
+      buttons: [localText('取消'), localText(opts.okLabel || '确定')],
       defaultId: 1,
       cancelId: 0,
       noLink: true,
@@ -2849,7 +2895,7 @@ function registerIpc() {
 
   ipcMain.handle('provision:importIso', async () => {
     const r = await dialog.showOpenDialog(mainWindow, {
-      title: '选择 Android-x86 / Bliss OS 系统镜像',
+      title: localText('选择 Android-x86 / Bliss OS 系统镜像'),
       filters: [{ name: '系统镜像', extensions: ['iso', 'img'] }],
       properties: ['openFile'],
     });
@@ -2863,7 +2909,7 @@ function registerIpc() {
 
   ipcMain.handle('provision:importDisk', async () => {
     const r = await dialog.showOpenDialog(mainWindow, {
-      title: '选择已安装 Android 的虚拟磁盘',
+      title: localText('选择已安装 Android 的虚拟磁盘'),
       filters: [{ name: '虚拟磁盘', extensions: ['qcow2', 'img', 'vmdk', 'raw'] }],
       properties: ['openFile'],
     });

@@ -67,6 +67,17 @@ function t(value, code) {
     if(names!==null)return match[1]+(lang==='vi'?'Còn thiếu '+names+'. Chọn Thiết lập tự động nếu mục đích sử dụng SDK được phép.':'Missing '+names+'. Choose setup only for permitted SDK use.')+match[3];
   }
   const rules = [
+    [/^安装失败[:：](.+)$/, {en:v=>'Installation failed: '+v,vi:v=>'Cài đặt thất bại: '+v}],
+    [/^启动失败[:：](.+)$/, {en:v=>'Startup failed: '+v,vi:v=>'Khởi động thất bại: '+v}],
+    [/^(.+) 已安装，桌面快捷方式已创建$/, {en:v=>v+' installed; desktop shortcut created',vi:v=>'Đã cài '+v+'; đã tạo lối tắt trên desktop'}],
+    [/^关闭当前应用（(.+)）$/, {en:v=>'Close current app ('+v+')',vi:v=>'Đóng ứng dụng hiện tại ('+v+')'}],
+    [/^发现新版本 (.+)$/, {en:v=>'New version '+v,vi:v=>'Có phiên bản mới '+v}],
+    [/^解压兼容镜像 (\d+)\/(\d+)$/, {en:(a,b)=>'Extracting system image '+a+'/'+b,vi:(a,b)=>'Đang giải nén ảnh hệ thống '+a+'/'+b}],
+    [/^adb (.+) 就绪$/, {en:v=>'ADB '+v+' ready',vi:v=>'ADB '+v+' đã sẵn sàng'}],
+    [/^运行时引擎 (.+) 就绪$/, {en:v=>'Emulator '+v+' ready',vi:v=>'Emulator '+v+' đã sẵn sàng'}],
+    [/^已识别 (.+)（([^）]+)）$/, {en:(v,p)=>'Detected '+v+' ('+p+')',vi:(v,p)=>'Đã nhận diện '+v+' ('+p+')'}],
+    [/^(.+) 安装完成$/, {en:v=>v+' installed',vi:v=>'Đã cài '+v}],
+
     [/^已就绪 · Android (.*)$/, {en:v=>'Ready · Android '+v,vi:v=>'Sẵn sàng · Android '+v}],
     [/^Android (.*?) 已就绪 · 应用窗口会按屏幕自动适配$/, {en:v=>'Android '+v+' ready',vi:v=>'Android '+v+' đã sẵn sàng'}],
     [/^运行时已就绪 · Android ([^·]+?)(?: · 独立窗口已启用)?$/, {en:v=>'Runtime ready · Android '+v,vi:v=>'Android sẵn sàng · '+v}],
@@ -88,4 +99,7 @@ function t(value, code) {
   return raw;
 }
 global.ASI_TRANSLATOR = {codes, normalize, t};
-})(window);
+if (typeof module !== 'undefined' && module.exports) module.exports = global.ASI_TRANSLATOR;
+})(typeof window !== 'undefined' ? window : {ASI_CATALOGS:{
+  en: require('./en.json'), vi: require('./vi.json'), 'zh-CN':require('./zh-CN.json')
+}});

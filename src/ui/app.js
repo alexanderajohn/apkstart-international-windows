@@ -408,6 +408,7 @@ async function deployAll() {
     // 一次调用把 adb / 引擎 / 系统镜像全装完，进度统一显示在唯一那一行
     // 用户点「一键部署」属于明确的手动重试，绕过失败冷却
     const r = await api.autoDeploy({ force: true });
+    if (r?.canceled) return;
     if (!r || !r.ok) {
       const reason=r?.error;
       if(reason==='deployment-busy') {
@@ -415,7 +416,7 @@ async function deployAll() {
         return;
       }
       const hints={'backup-busy':'备份或恢复正在进行，请完成后重试。','cooldown':'之前的部署失败，请手动重试。','components-incomplete':'组件未全部就绪，请导出诊断报告。','automatic-disabled':'自动部署已关闭，请检查设置并确认 SDK 使用许可。'};
-      toast({ title: '准备失败', body: hints[reason] || reason || '请检查网络后重试', type: 'error', sticky: true });
+      toast({ title: '准备失败', body: friendlyInstallErrorText((r?.component ? 'Android setup failed ['+r.component+']: ' : '')+(hints[reason] || reason || '请检查网络后重试')), type: 'error', sticky: true });
       return;
     }
     await refreshStatus();
@@ -490,6 +491,20 @@ async function markInstalled() {
 /** 把安装失败翻译成「下一步该做什么」，只对最常见的几种做提示，其它原样显示 */
 function friendlyInstallErrorText(msg) {
   const s = String(msg || '未知错误');
+  const locale = window.ASI_I18N?.getLanguage() || 'en';
+  const t = text => window.ASI_I18N?.t(text) || text;
+  if(locale !== 'zh-CN') {
+    const vi = locale === 'vi';
+    const hint = /INSUFFICIENT_STORAGE|not enough space|空间不足|ENOSPC/i.test(s) ? (vi?'Kiểm tra dung lượng đĩa và phân vùng Android. Không xóa dữ liệu để thử lại.':'Check disk space and Android data partition capacity. Do not reset existing data.')
+      : /NO_MATCHING_ABIS/i.test(s) ? (vi?'APK có thể không tương thích kiến trúc Android hiện tại.':'The APK may not support the current Android architecture.')
+      : /signatures do not match|INSTALL_FAILED_ALREADY_EXISTS|INSTALL_FAILED_VERSION_DOWNGRADE/i.test(s) ? (vi?'Kiểm tra phiên bản và chữ ký APK trước khi thay đổi ứng dụng đã cài.':'Check APK version and signing identity before changing the installed app.')
+      : /Android setup failed|components-incomplete|运行时组件尚未部署完成|还差系统镜像/i.test(s) ? (vi?'Mở Cài đặt và kiểm tra Android Runtime, kết nối mạng, dung lượng.':'Review Android Runtime, network and disk space in Settings.') : '';
+    const translated=t(s);
+    const description=translated===s && /[\u3400-\u9fff]/.test(s)
+      ? (vi?'Có lỗi Android. Xuất báo cáo chẩn đoán để xem nguyên nhân gốc.':'Android reported an error. Export diagnostics for the original reason.')
+      : translated;
+    return description+(hint?'\n'+hint:'');
+  }
   if (/INSUFFICIENT_STORAGE|not enough space|空间不足|ENOSPC/i.test(s)) {
     return `${s}\n安卓数据分区不够用：设置 → 性能与资源占用 → 安卓数据分区调大后点「立即扩容」。`;
   }
@@ -1948,7 +1963,7 @@ function bindEvents() {
     toast({
       title: name ? `安装失败：${name}` : '安装失败',
       body: friendlyInstallErrorText((p && p.message) || '未知错误'),
-      type: 'error',
+      type: 'error', sticky: true,
     });
   });
   api.on('toast', (p) => toast({ title: p.message, type: p.type === 'error' ? 'error' : 'info' }));

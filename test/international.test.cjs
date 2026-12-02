@@ -393,3 +393,21 @@ test('Setup offers an APK handler without changing Windows default choice',()=>{
  const main=fs.readFileSync(path.join(root,'src/main.js'),'utf8');
  assert.ok(main.includes("shell.openExternal('ms-settings:defaultapps')"));
 });
+
+
+test('native and dynamic setup text is localized without altering app names',()=>{
+ const {t}=require('../src/ui/i18n/translator');
+ for(const locale of ['en','vi']) {
+  for(const value of ['安装 Android 组件','下载并安装','ApkStart 仍在后台运行','选择要安装的 APK','解压运行时引擎…','安装失败：demo.apk','demo 已安装，桌面快捷方式已创建','关闭当前应用（Calculator）']) assert.doesNotMatch(t(value,locale),/[\u3400-\u9fff]/u);
+  assert.equal(t('计算器',locale),'计算器');
+ }
+});
+test('approved APK installation waits for shared SDK preparation before staging',()=>{
+ const source=fs.readFileSync(path.join(root,'src/main.js'),'utf8');
+ assert.match(source,/if \(deploymentTask\) return deploymentTask/);
+ assert.match(source,/if \(!manual && !store\.getSettings\(\)\.autoDeploy\)/);
+ const install=source.slice(source.indexOf('async function runInstall('),source.indexOf('async function installFromShell('));
+ assert.ok(install.indexOf('APK installation approved') < install.indexOf('await (deploymentTask'));
+ assert.ok(install.indexOf('await (deploymentTask') < install.indexOf('await withApprovedCopy'));
+ assert.match(install,/error\.needsSetup = 'provision'/);
+});

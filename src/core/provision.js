@@ -1107,11 +1107,7 @@ class Provisioner {
 
     const info = this.playImageInfo();
     if (!info.ok) throw new Error('兼容镜像解压后校验失败');
-    // 旧版（API 30）兼容镜像不再使用，成功装好后清理腾空间
-    for (const old of ['android-30']) {
-      const legacy = path.join(p.sysImgRoot, old, 'google_apis_playstore');
-      if (fs.existsSync(legacy)) fs.rmSync(legacy, { recursive: true, force: true });
-    }
+    // Preserve older SDK images: an existing AVD may still reference them.
     onProgress({ stage: 'done', message: 'ARM 兼容镜像就绪，重新启动运行时即可生效', percent: 100 });
     return info;
   }
