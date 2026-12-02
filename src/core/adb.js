@@ -278,6 +278,8 @@ class AdbClient {
           const e = new AdbError(`adb ${finalArgs.join(' ')} 失败: ${text}`, stderr, err.code);
           e.stdout = stdout;
           e.raw = text;
+          e.signal = err.signal || null;
+          e.killed = !!err.killed;
           return reject(e);
         }
         resolve({ stdout, stderr });

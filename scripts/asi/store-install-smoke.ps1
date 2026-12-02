@@ -63,6 +63,31 @@ public static class AsiActivation {
     $appPid=[AsiActivation]::Start("$pfn!ApkStartInternational", ('--smoke "'+$png+'" --settings --store-check --profiles --backup'))
     $report.activationPid=$appPid
     $report.activated=$true
+    # Independently observe the actual installed process's DPI awareness.
+    # This is diagnostic evidence, not a replacement for WACK.
+    try {
+      Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class AsiDpiEvidence {
+  [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  [DllImport("shcore.dll")] static extern int GetProcessDpiAwareness(IntPtr process,out int value);
+  public static int Read(uint pid) {
+    IntPtr p=OpenProcess(0x1000,false,pid);
+    if(p==IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+    try { int value; Marshal.ThrowExceptionForHR(GetProcessDpiAwareness(p,out value)); return value; }
+    finally {CloseHandle(p);}
+  }
+}
+'@
+      $actual=Get-Process -Id $appPid -ErrorAction Stop
+      if ($actual.Path -ne $exe) {throw 'Activation PID is not the installed launcher'}
+      $report.dpiProcessAwareness=[AsiDpiEvidence]::Read([uint32]$appPid)
+      Write-Output "Store process DPI awareness (0=unaware,1=system,2=per-monitor): $($report.dpiProcessAwareness)"
+    } catch {
+      $report.dpiEvidenceError=$_.Exception.Message
+    }
     Save-Report
     $deadline=(Get-Date).AddMinutes(4)
     $policyPath=$png+'.store.json'
@@ -127,14 +152,25 @@ public static class AsiActivation {
       $report.wack=$overall
       $report.wackPartial=$partial
       $report.wackApp=$rootNode.GetAttribute('APP_NAME')
+      $tests=@($result.SelectNodes('//TEST'))
+      $report.wackTests=@($tests | ForEach-Object {
+        [ordered]@{name=$_.GetAttribute('NAME');optional=$_.GetAttribute('OPTIONAL');result=$_.SelectSingleNode('RESULT').InnerText}
+      })
+      $report.wackReviewRequired=@($report.wackTests | Where-Object {$_.result -ne 'PASS'})
+      $report.wackFullPass=($overall -in @('PASS','PASSED') -and $partial -eq 'FALSE' -and $proc.ExitCode -eq 0 -and $tests.Count -gt 0 -and $report.wackReviewRequired.Count -eq 0)
       Save-Report
-      if ($overall -notin @('PASS','PASSED') -or $partial -ne 'FALSE' -or $proc.ExitCode -ne 0) {throw "WACK not a full pass: result=$overall partial=$partial exit=$($proc.ExitCode)"}
-      Write-Output 'WACK_FULL_REPORT_PASS_REVIEW_WARNINGS'
+      foreach ($item in $report.wackReviewRequired) {Write-Output "WACK REVIEW: $($item.name) optional=$($item.optional) result=$($item.result)"}
+      if (!$report.wackFullPass) {
+        $wackBlock="WACK not a full pass: result=$overall partial=$partial exit=$($proc.ExitCode)"
+      } else {Write-Output 'WACK_FULL_REPORT_PASS_REVIEW_WARNINGS'}
     }
     Remove-AppxPackage -Package $installed.PackageFullName -ErrorAction Stop
     if (Get-AppxPackage -Name $identity.name) {throw 'Package remained registered after uninstall'}
     $report.uninstalled=$true
     if ((Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash -cne $originalHash) {throw 'Unsigned submission bytes changed during testing'}
+    $report.installLifecyclePassed=$true
+    Save-Report
+    if ($wackBlock) {throw $wackBlock}
     $report.success=$true
     Save-Report
     Write-Output 'MSIX_INSTALL_ACTIVATE_POLICY_PROFILE_BACKUP_RESTART_UNINSTALL_OK'

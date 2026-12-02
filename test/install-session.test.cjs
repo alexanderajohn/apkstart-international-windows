@@ -166,3 +166,20 @@ test('loss of the install-commit reply preserves the submitted session and ident
     assert.deepEqual(commands.map(args => args[0]), ['install-create', 'install-commit']);
   }
 });
+
+
+test('unanswered Android commit exposes transport evidence without abandoning or replaying', async () => {
+  const commands=[];
+  const client={exec:async args=>{
+    commands.push(args[2]);
+    if(args[2]==='install-create')return {stdout:'Success: created install session [91]'};
+    throw Object.assign(Error('Command failed: adb shell pm install-commit 91'),{
+      code:255,stdout:'',stderr:'',signal:null,killed:false
+    });
+  }};
+  await assert.rejects(installSession(client,[{bytes:1,sha256:'a'.repeat(64)}],{
+    pkg:'com.example.pending',replace:false,checkGuest:async()=>{},write:async()=>{},
+    recoverWrite:async()=>assert.fail('Must not replay a submitted session')
+  }), /exit=255, empty-stdout, empty-stderr/);
+  assert.deepEqual(commands,['install-create','install-commit']);
+});

@@ -297,7 +297,30 @@ console.log(id);
     do {
       Start-Sleep -Seconds 3
       $failure=Select-String -LiteralPath $log -SimpleMatch 'APK installation failed:' | Select-Object -Last 1
-      if ($failure) {throw $failure.Line}
+      if ($failure) {
+        # Read-only diagnostics from the synthetic CI guest only. Never replay
+        # install-commit, abandon a submitted session, or disable verification.
+        try {
+          if (Test-Path -LiteralPath $ownerFile) {
+            $diagnosticOwner=Get-Content -Raw -LiteralPath $ownerFile | ConvertFrom-Json
+            if ($diagnosticOwner.profileId -ceq $profileId -and $diagnosticOwner.serial -match '^emulator-\d+$') {
+              $s=$diagnosticOwner.serial
+              $avd=@(& $adb -s $s emu avd name)
+              if ($LASTEXITCODE -eq 0 -and $avd.Count -gt 0 -and $avd[0].Trim() -ceq ('apkstart_'+$profileId)) {
+                $owner=$diagnosticOwner
+                $report.guestFailureDiagnosticOwnerVerified=$true
+                $diag=@(& $adb -s $s shell getprop sys.boot_completed 2>&1)
+                $diag+=@(& $adb -s $s shell pm path $pkg 2>&1)
+                $diag | Out-String | Set-Content -LiteralPath (Join-Path $reportDir 'guest-failure-state.txt') -Encoding UTF8
+                & $adb -s $s logcat -d -t 500 -s PackageManager PackageInstaller PackageInstallerSession installd 2>&1 |
+                  Out-String | Set-Content -LiteralPath (Join-Path $reportDir 'guest-failure-package-manager.txt') -Encoding UTF8
+              }
+            }
+          }
+        } catch { $report.guestFailureDiagnosticError=$_.Exception.Message }
+        Save-Report
+        throw $failure.Line
+      }
       if ((Test-Path -LiteralPath $ownerFile) -and (Test-Path -LiteralPath $appsFile)) {
         $owner=Get-Content -Raw -LiteralPath $ownerFile | ConvertFrom-Json
         $catalog=Get-Content -Raw -LiteralPath $appsFile | ConvertFrom-Json

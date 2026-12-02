@@ -87,8 +87,16 @@ async function installSession(client, parts, { pkg, replace, grant, checkGuest, 
     if (commitSent && !rejected) {
       // Android may still complete the submitted session after adb disconnects.
       // An unanswered commit is never safe to abandon or replay.
+      const transport = [
+        error.code !== undefined ? 'exit=' + String(error.code) : '',
+        error.signal ? 'signal=' + String(error.signal) : '',
+        error.killed ? 'child-terminated=true' : '',
+        error.stdout !== undefined && !String(error.stdout).trim() ? 'empty-stdout' : '',
+        error.stderr !== undefined && !String(error.stderr).trim() ? 'empty-stderr' : ''
+      ].filter(Boolean).join(', ');
       throw Error('Check the package in this Profile before retrying. Android commit result: ' +
-        pkg + ' (session ' + id + '): ' + detail.slice(0, 400), { cause: error });
+        pkg + ' (session ' + id + '): ' + (transport ? '[' + transport + '] ' : '') +
+        detail.slice(0, 400), { cause: error });
     }
     const interrupted = ['ADB_WRITE_INTERRUPTED','EPIPE','ECONNRESET','EOF'].includes(error.code);
     const reconnected = !commitSent && interrupted && recoverWrite && await recoverWrite();
