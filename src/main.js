@@ -903,7 +903,7 @@ function buildTray() {
 let installBusy = null;   // 正在安装的文件路径：双击 APK 连点会走 second-instance，不能并发装
 let lastInstallErr = { msg: '', at: 0 };
 
-async function runInstall(filePath) {
+async function runInstall(filePath, {openAfterInstall = false} = {}) {
   if (store.profileSwitching) throw Error('Android Profile is switching');
   if (backupBusy) throw new Error('Backup or restore is in progress');
   showWindow();
@@ -925,7 +925,7 @@ async function runInstall(filePath) {
     const profile=store.profiles.list().profiles.find(p=>p.id===profileId);
     const existing=!!(preview.package&&store.getApp(preview.package));
     const approval=await dialog.showMessageBox(mainWindow||undefined,{
-      ...installConfirmation(preview, {existing, profileName:profile?.name, locale:store.getSettings().uiLocale || app.getLocale()}),
+      ...installConfirmation(preview, {existing, profileName:profile?.name, locale:store.getSettings().uiLocale || app.getLocale(), openAfterInstall}),
       type:'warning',defaultId:0,cancelId:0,noLink:true
     });
     if(approval.response!==1) {
@@ -971,6 +971,23 @@ async function runInstall(filePath) {
   } finally {
     installBusy = null;
   }
+}
+
+// Only shell/CLI APK requests opt into opening the installed app. The same
+// native consent, staged-copy verification and profile checks apply.
+async function installFromShell(filePath) {
+  const profileId = store.profiles.currentId();
+  const result = await runInstall(filePath, {openAfterInstall:true});
+  if (!result?.app?.package) return;
+  if (store.profileSwitching || store.profiles.currentId() !== profileId) {
+    throw Error('Android Profile changed after installation; open the app from the original Profile.');
+  }
+  await runLaunch(result.app.package);
+}
+function reportShellError(error) {
+  appLog('Shell APK request failed: ' + require('./core/diagnostic-privacy').redactText(String(error?.message || error)).replace(/[\r\n]+/g, ' ').slice(0,500));
+  showWindow();
+  send('toast', {type:'error', message:String(error?.message || error)});
 }
 
 /**
@@ -3129,6 +3146,8 @@ function registerIpc() {
 // ---------------- 生命周期 ----------------
 
 const initialIntent = parseArgs(process.argv);
+let shellReady = false;
+let queuedShellApk = null;
 const gotLock = app.requestSingleInstanceLock(initialIntent.launch ? {
   shortcut: ['--launch=' + initialIntent.launch, '--profile=' + (initialIntent.profile || '')],
 } : {});
@@ -3151,7 +3170,11 @@ if (!gotLock) {
     if (args.launch) { runLaunch(args.launch).catch(e=>{
       showWindow();send('toast',{type:'error',message:String(e.message||e)});
     }); return; }
-    if (args.apk) { runInstall(args.apk).catch(() => {}); return; }
+    if (args.apk) {
+      const file = path.resolve(_workingDirectory || process.cwd(), args.apk);
+      if (!shellReady) { queuedShellApk = file; return; }
+      installFromShell(file).catch(reportShellError); return;
+    }
     showWindow();
   });
 
@@ -3453,7 +3476,10 @@ if (!gotLock) {
     } catch (_) { /* ignore */ }
 
     const args = parseArgs(process.argv);
-    if (args.apk) runInstall(args.apk).catch(() => {});
+    shellReady = true;
+    const shellApk = args.apk || queuedShellApk;
+    queuedShellApk = null;
+    if (shellApk) installFromShell(path.resolve(shellApk)).catch(reportShellError);
     else if (args.launch && args.profile !== store.profiles.currentId()) {
       showWindow();
       send('toast',{type:'error',message:'Select the matching Android Profile, then open this shortcut again.'});
