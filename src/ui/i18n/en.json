@@ -467,5 +467,9 @@
   "An APK installation is in progress": "An APK installation is in progress",
   "关闭加速的软件模拟（慢，但兼容性最好）": "Software emulation without acceleration (slower, higher compatibility)",
   "保守冷启动（最小内存 + 清快照）": "Conservative cold boot (minimum memory, no snapshot)",
-  "硬件加速": "Hardware acceleration"
+  "硬件加速": "Hardware acceleration",
+  "Previously installed approved APK verified; restoring its desktop entry without reinstalling.": "Previously installed approved APK verified; restoring its desktop entry without reinstalling.",
+  "Android already has this package, but the approved APK bytes could not be verified. Existing app and data were preserved.": "Android already has this package, but the approved APK bytes could not be verified. Existing app and data were preserved.",
+  "已有安装任务在进行": "Another installation is in progress",
+  "请等当前应用装完再继续。": "Wait for the current installation to finish."
 }

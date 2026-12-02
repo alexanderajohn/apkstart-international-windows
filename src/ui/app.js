@@ -495,6 +495,12 @@ function friendlyInstallErrorText(msg) {
   const t = text => window.ASI_I18N?.t(text) || text;
   if(locale !== 'zh-CN') {
     const vi = locale === 'vi';
+    if(s.includes('Android commit result:')){
+      const code=/\bcode=([A-Za-z0-9_-]+)/.exec(s)?.[1] || 'unknown';
+      return vi
+        ? 'Chưa xác nhận được kết quả cài APK trong hồ sơ Android hiện tại (mã '+code+'). Không tự cài lại hoặc xóa dữ liệu. Xuất báo cáo chẩn đoán để xem nguyên nhân ban đầu.'
+        : 'The APK installation result is not confirmed in this Android Profile (code '+code+'). No automatic reinstall or data removal. Export diagnostics for the original failure.';
+    }
     const hint = /INSUFFICIENT_STORAGE|not enough space|空间不足|ENOSPC/i.test(s) ? (vi?'Kiểm tra dung lượng đĩa và phân vùng Android. Không xóa dữ liệu để thử lại.':'Check disk space and Android data partition capacity. Do not reset existing data.')
       : /NO_MATCHING_ABIS/i.test(s) ? (vi?'APK có thể không tương thích kiến trúc Android hiện tại.':'The APK may not support the current Android architecture.')
       : /signatures do not match|INSTALL_FAILED_ALREADY_EXISTS|INSTALL_FAILED_VERSION_DOWNGRADE/i.test(s) ? (vi?'Kiểm tra phiên bản và chữ ký APK trước khi thay đổi ứng dụng đã cài.':'Check APK version and signing identity before changing the installed app.')

@@ -468,7 +468,11 @@ window.ASI_CATALOGS = {
     "An APK installation is in progress": "An APK installation is in progress",
     "关闭加速的软件模拟（慢，但兼容性最好）": "Software emulation without acceleration (slower, higher compatibility)",
     "保守冷启动（最小内存 + 清快照）": "Conservative cold boot (minimum memory, no snapshot)",
-    "硬件加速": "Hardware acceleration"
+    "硬件加速": "Hardware acceleration",
+    "Previously installed approved APK verified; restoring its desktop entry without reinstalling.": "Previously installed approved APK verified; restoring its desktop entry without reinstalling.",
+    "Android already has this package, but the approved APK bytes could not be verified. Existing app and data were preserved.": "Android already has this package, but the approved APK bytes could not be verified. Existing app and data were preserved.",
+    "已有安装任务在进行": "Another installation is in progress",
+    "请等当前应用装完再继续。": "Wait for the current installation to finish."
   },
   "vi": {
     "设置": "Cài đặt",
@@ -939,7 +943,11 @@ window.ASI_CATALOGS = {
     "An APK installation is in progress": "Đang có tác vụ cài APK",
     "关闭加速的软件模拟（慢，但兼容性最好）": "Giả lập phần mềm không tăng tốc (chậm hơn, tương thích cao)",
     "保守冷启动（最小内存 + 清快照）": "Khởi động nguội an toàn (RAM tối thiểu, không nạp snapshot)",
-    "硬件加速": "Tăng tốc phần cứng"
+    "硬件加速": "Tăng tốc phần cứng",
+    "Previously installed approved APK verified; restoring its desktop entry without reinstalling.": "Đã xác minh APK được cài trước đó; đang khôi phục lối tắt mà không cài lại.",
+    "Android already has this package, but the approved APK bytes could not be verified. Existing app and data were preserved.": "Android đã có ứng dụng này nhưng chưa xác minh được nội dung APK đã duyệt. Ứng dụng và dữ liệu hiện có được giữ nguyên.",
+    "已有安装任务在进行": "Đang có tác vụ cài đặt khác",
+    "请等当前应用装完再继续。": "Vui lòng chờ tác vụ cài hiện tại hoàn tất."
   },
   "zh-CN": {
     "设置": "设置",
@@ -1410,6 +1418,10 @@ window.ASI_CATALOGS = {
     "An APK installation is in progress": "正在安装 APK",
     "关闭加速的软件模拟（慢，但兼容性最好）": "关闭加速的软件模拟（慢，但兼容性最好）",
     "保守冷启动（最小内存 + 清快照）": "保守冷启动（最小内存 + 清快照）",
-    "硬件加速": "硬件加速"
+    "硬件加速": "硬件加速",
+    "Previously installed approved APK verified; restoring its desktop entry without reinstalling.": "已验证此前安装的 APK，正在恢复桌面入口，无需重新安装。",
+    "Android already has this package, but the approved APK bytes could not be verified. Existing app and data were preserved.": "安卓已存在此应用，但无法验证已确认的 APK 内容。原应用和数据已保留。",
+    "已有安装任务在进行": "已有安装任务在进行",
+    "请等当前应用装完再继续。": "请等当前应用装完再继续。"
   }
 };

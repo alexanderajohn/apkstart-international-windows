@@ -467,5 +467,9 @@
   "An APK installation is in progress": "正在安装 APK",
   "关闭加速的软件模拟（慢，但兼容性最好）": "关闭加速的软件模拟（慢，但兼容性最好）",
   "保守冷启动（最小内存 + 清快照）": "保守冷启动（最小内存 + 清快照）",
-  "硬件加速": "硬件加速"
+  "硬件加速": "硬件加速",
+  "Previously installed approved APK verified; restoring its desktop entry without reinstalling.": "已验证此前安装的 APK，正在恢复桌面入口，无需重新安装。",
+  "Android already has this package, but the approved APK bytes could not be verified. Existing app and data were preserved.": "安卓已存在此应用，但无法验证已确认的 APK 内容。原应用和数据已保留。",
+  "已有安装任务在进行": "已有安装任务在进行",
+  "请等当前应用装完再继续。": "请等当前应用装完再继续。"
 }

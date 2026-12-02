@@ -141,6 +141,19 @@ async function confirmInstalledParts(client, parts, {pkg,checkGuest,attempts=30,
   return false;
 }
 
+// A previous interrupted install may have completed without a host catalog
+// entry. Explicit approval of the same bytes permits catalog reconciliation,
+// not a second Android installation or a change to guest permissions.
+async function reconcileExistingApproved(client,parts,{pkg,checkGuest,onDiagnostic=()=>{},attempts=30,pause=sleep}={}) {
+  const state=await readPackageState(client,pkg,{checkGuest});
+  if(state.status==='absent')return false;
+  onDiagnostic('An existing uncataloged Android package was detected; verifying approved bytes');
+  if(!await confirmInstalledParts(client,parts,{pkg,checkGuest,onDiagnostic,attempts,pause}))
+    throw Error('Android already has this package, but the approved APK bytes could not be verified. Existing app and data were preserved.');
+  await checkGuest();
+  return true;
+}
+
 function diagnosticError(error) {
   // Keep actual remote output and exit status even when ADB supplied no text.
   const raw=String(error?.raw || error?.message || error || 'No response').replace(/[\r\n]+/g,' ').trim();
@@ -220,4 +233,4 @@ async function installSession(client, parts, { pkg, replace, grant, checkGuest, 
     throw error;
   }
 }
-module.exports = { installSession, writePart, waitForInstallReady, confirmInstalledParts };
+module.exports = { installSession, writePart, waitForInstallReady, confirmInstalledParts, reconcileExistingApproved };

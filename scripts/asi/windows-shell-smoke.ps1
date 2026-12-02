@@ -345,6 +345,9 @@ console.log(id);
             $activity=& $adb -s $after.serial shell dumpsys activity activities | Select-String ('topResumedActivity.*'+[regex]::Escape($pkg)+'/')
             if ($LASTEXITCODE -ne 0 -or !$activity) {throw 'Reopened app is not in the foreground'}
             Save-DesktopPhase 'Closed and reopened the installed Android app from the original shortcut'
+            node scripts/asi/live-package-recovery.cjs $adb $profileId $pkg $src $inputApk.hash
+            if ($LASTEXITCODE -ne 0) {throw 'Live package recovery regression failed'}
+            Save-DesktopPhase 'Verified absent and delayed package paths with real APK digest checks'
         }
         Write-Output "LIVE_DESKTOP_INSTALL_LAUNCH_OK $profileId $($owner.serial) $($report.activity)"
     } else {

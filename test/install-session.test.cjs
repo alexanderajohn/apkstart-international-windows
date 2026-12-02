@@ -280,3 +280,27 @@ test('lost commit retains original exit status when recovery probe fails, never 
  assert.ok(diagnostics.some(m=>m.includes('Original commit reply lost')));
  assert.ok(diagnostics.some(m=>m.includes('Package Manager probe failed')));
 });
+
+
+test('previously completed uncataloged APK is adopted only when approved digest matches',async()=>{
+ const {reconcileExistingApproved}=require('../src/core/install-session');
+ const pkg='com.example.app',apk='/data/app/~~foo/com.example.app-abc==/base.apk';
+ const parts=[{sha256:'a'.repeat(64)}];
+ let present=false,digest='a'.repeat(64);const commands=[];
+ const client={exec:async args=>{
+  commands.push(args);
+  if(args[2]==='path') {
+    if(!present)throw Object.assign(Error('no path'),{code:1,stdout:'',stderr:''});
+    return {stdout:'package:'+apk};
+  }
+  if(args[2]==='list')return {stdout:''};
+  if(args[1]==='sha256sum')return {stdout:digest+'  '+apk};
+  assert.fail('Unexpected mutation');
+ }};
+ const run=()=>reconcileExistingApproved(client,parts,{pkg,checkGuest:async()=>{},attempts:1,pause:async()=>{}});
+ assert.equal(await run(),false);
+ present=true;assert.equal(await run(),true);
+ digest='b'.repeat(64);
+ await assert.rejects(run,/Existing app and data were preserved/);
+ assert.ok(commands.every(args=>args[1]==='pm'&&['path','list'].includes(args[2]) || args[1]==='sha256sum'));
+});

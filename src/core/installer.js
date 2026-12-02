@@ -9,7 +9,7 @@ const path = require('path');
 const { sha256File } = require('./smartcheck');
 const { shortcutIdentity } = require('./shortcut-profile');
 const { readOwner, verifyOwner, verifyOwnerWhenReady, waitForOwnedReconnect } = require('./runtime-owner');
-const { installSession, waitForInstallReady, confirmInstalledParts } = require('./install-session');
+const { installSession, waitForInstallReady, confirmInstalledParts, reconcileExistingApproved } = require('./install-session');
 const store = require('./store');
 const { autoGrantEnabled } = require('./permission-policy');
 const { parseApk } = require('./apk');
@@ -149,11 +149,21 @@ class Installer {
       if (required.some(abis => abis.length && !abis.some(abi => available.includes(abi))))
         throw Error('No matching Android ABI. Choose APKs built for ' + available.join(', '));
     }
-    onProgress({ stage: 'install', message: replace ? 'Updating Android app…' : 'Installing Android app…' });
-    if (rt.engine === 'emulator') this.runtime.emulator.invalidateSnapshot();
-    await installSession(client, parts, { pkg: meta.package, replace: replace && staged.package === meta.package,
-      grant: autoGrantEnabled(store.getSettings()), checkGuest,
-      onDiagnostic: message=>onProgress({stage:'install-diagnostic',message}),
+    const allowReplace=replace && staged.package===meta.package;
+    const grant=autoGrantEnabled(store.getSettings());
+    const diagnostic=message=>onProgress({stage:'install-diagnostic',message});
+    onProgress({ stage: 'install', message: allowReplace ? 'Updating Android app…' : 'Installing Android app…' });
+    // Only an uncataloged package, no update permission and no permission
+    // auto-grant request: exact approved APK bytes may already be installed.
+    const reconciled=owner && !existing && !allowReplace && !grant &&
+      await reconcileExistingApproved(client,parts,{pkg:meta.package,checkGuest,onDiagnostic:diagnostic});
+    if(reconciled) {
+      onProgress({stage:'install-reconnect',message:'Previously installed approved APK verified; restoring its desktop entry without reinstalling.'});
+    } else {
+      if (rt.engine === 'emulator') this.runtime.emulator.invalidateSnapshot();
+      await installSession(client, parts, { pkg: meta.package, replace: allowReplace,
+        grant, checkGuest,
+        onDiagnostic: diagnostic,
       recoverWrite: owner && (async () => {
         if (!await waitForOwnedReconnect(client,store.profiles,expectedProfileId,owner)) return false;
         onProgress({stage:'install-reconnect',message:'Android reconnected to the same Profile during APK transfer.'});
@@ -167,6 +177,7 @@ class Installer {
         if(verified)onProgress({stage:'install-reconnect',message:'Approved APK bytes verified on the original Android Profile; no installation replayed.'});
         return verified;
       }) });
+    }
     if(owner && !await waitForInstallReady(client,checkGuest))
       throw Error('Android install was submitted but the original Profile is not ready. Check its package status before retrying.');
     await checkGuest();
