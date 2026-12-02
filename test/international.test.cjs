@@ -418,3 +418,15 @@ test('ADB setup invalidates cached missing probe after archive extraction',()=>{
  assert.match(section,/this\._adbCache = null;\s*const v = await this\.adbVersion\(\)/);
  assert.match(source,/this\._adbCache\?\.value\?\.ok/);
 });
+
+
+test('repeat embed reuses only an owned framebuffer under the same host before top-level discovery',()=>{
+ const source=fs.readFileSync(path.join(root,'src/core/win/agent.ps1'),'utf8');
+ assert.ok(source.includes('IntPtr previous = _emu;'));
+ assert.ok(source.includes('if (OwnedEmbeddedWindow(previous, host)) return previous;'));
+ assert.ok(source.includes('GetParent(candidate) != IntPtr.Zero && GetAncestor(candidate, 2) == host'));
+ assert.ok(source.includes('return IsOurs(owner) &&'));
+ assert.ok(source.includes('EnumChildWindows(host, delegate(IntPtr h, IntPtr p)'));
+ assert.match(source,/FindEmbeddedEmulator\(_host, previous\);\s*if \(_emu == IntPtr.Zero\)\s*\{\s*_emu = FindEmulator\(\)/);
+ assert.ok(source.includes('bool ok = AttachedToHost(_emu, _host);'));
+});

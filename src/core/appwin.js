@@ -388,6 +388,8 @@ class AppWindow {
   async embed() {
     if (!this.isOpen) return false;
     let last = null;
+    this.lastEmbedOk = false;
+    this.lastEmbedError = '';
     for (let attempt = 0; attempt < 4; attempt += 1) {
       if (!this.isOpen) return false;
       const hwnd = this._hwnd();

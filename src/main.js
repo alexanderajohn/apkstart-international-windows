@@ -1208,7 +1208,10 @@ async function launchOne(pkg) {
     // 但如果 onAppUp 已经把画面接上了（提前接管），这里只做一次「确认」，不重复接 ——
     // 重复接在独立窗口模式下会把刚摆好的窗口再隐藏/显示一遍，画面会闪。
     const embedded = (pendingAttach && await pendingAttach) || await attachAppWindow();
-    if (!embedded) throw Error('Android started, but its display window could not be attached. Reopen the app window.');
+    if (!embedded) {
+      appLog('Display attach failed: '+String(appWin.lastEmbedError || 'unknown').slice(0,300));
+      throw Error('Android started, but its display window could not be attached. Reopen the app window.');
+    }
     // 日志措辞要分清两种模式：独立窗口模式下 embedded=true 的意思是
     // 「画面已经接到用户眼前（在模拟器原生窗口里）」，而不是「嵌进我们的窗口」。
     // 否则看日志的人会以为设置没生效。

@@ -637,6 +637,43 @@ public class ApkAgent
         return found;
     }
 
+    // EnumWindows cannot rediscover a framebuffer that is already a child.
+    // Retain it only while its window, process scope and root host are valid.
+    static bool AttachedToHost(IntPtr candidate, IntPtr host)
+    {
+        return candidate != IntPtr.Zero && host != IntPtr.Zero &&
+            IsWindow(candidate) && IsWindow(host) &&
+            GetParent(candidate) != IntPtr.Zero && GetAncestor(candidate, 2) == host;
+    }
+
+    static bool OwnedEmbeddedWindow(IntPtr candidate, IntPtr host)
+    {
+        if (!AttachedToHost(candidate, host)) return false;
+        uint owner;
+        GetWindowThreadProcessId(candidate, out owner);
+        return IsOurs(owner) &&
+            ClassOf(candidate).IndexOf("QWindowIcon", StringComparison.Ordinal) >= 0;
+    }
+
+    static IntPtr FindEmbeddedEmulator(IntPtr host, IntPtr previous)
+    {
+        if (OwnedEmbeddedWindow(previous, host)) return previous;
+        // The cached handle may have been cleared by a previous fit/attach.
+        // Search only the validated host's own descendants; reject ambiguity.
+        IntPtr match = IntPtr.Zero;
+        bool ambiguous = false;
+        EnumChildWindows(host, delegate(IntPtr h, IntPtr p)
+        {
+            if (!OwnedEmbeddedWindow(h, host)) return true;
+            RECT r;
+            if (!GetWindowRect(h, out r) || (r.R-r.L) < 200 || (r.B-r.T) < 200) return true;
+            if (match != IntPtr.Zero && match != h) { ambiguous = true; return false; }
+            match = h;
+            return true;
+        }, IntPtr.Zero);
+        return ambiguous ? IntPtr.Zero : match;
+    }
+
     static bool Embed(IntPtr host, IntPtr emu)
     {
         if (host == IntPtr.Zero || emu == IntPtr.Zero) return false;
@@ -1216,6 +1253,7 @@ public class ApkAgent
                             // "target" 是逗号分隔的候选列表，逐个 SetParent，
                             // 第一个真的成为宿主子窗口的就是它。
                             string targets = S(line, "target");
+                            IntPtr previous = _emu;
                             _emu = IntPtr.Zero;
                             if (_quiet) { _quiet = false; _bootHideUntil = 0; }   // 别再把要嵌的窗口藏掉
                             if (!string.IsNullOrEmpty(targets))
@@ -1226,13 +1264,13 @@ public class ApkAgent
                                     IntPtr cand = ParseHwnd(pieces[i]);
                                     if (cand == IntPtr.Zero || !IsWindow(cand)) continue;
                                     // 已经嵌进我们宿主的窗口（重复 embed / 换尺寸）：直接用
-                                    if (GetParent(cand) == want || GetParent(cand) == _chromeRender)
+                                    if (AttachedToHost(cand, want))
                                     {
                                         _emu = cand;
                                         break;
                                     }
                                     Embed(_host, cand);
-                                    if (GetParent(cand) == _host || GetParent(cand) == _chromeRender)
+                                    if (AttachedToHost(cand, _host))
                                     {
                                         _emu = cand;
                                         break;
@@ -1241,14 +1279,23 @@ public class ApkAgent
                             }
                             else
                             {
-                                _emu = FindEmulator();
-                                Embed(_host, _emu);
+                                _emu = FindEmbeddedEmulator(_host, previous);
+                                if (_emu == IntPtr.Zero)
+                                {
+                                    _emu = FindEmulator();
+                                    Embed(_host, _emu);
+                                }
                             }
-                            bool ok = _emu != IntPtr.Zero
-                                && (GetParent(_emu) == _host || GetParent(_emu) == _chromeRender);
+                            bool ok = AttachedToHost(_emu, _host);
+                            if (string.IsNullOrEmpty(targets)) ok = ok && OwnedEmbeddedWindow(_emu, _host);
                             _embedAt = Environment.TickCount;
                             _lastToolSweep = 0;
-                            Fit((int)L(line, "x"), (int)L(line, "y"), (int)L(line, "w"), (int)L(line, "h"), true, (int)L(line, "clipTop"));
+                            if (ok)
+                            {
+                                Fit((int)L(line, "x"), (int)L(line, "y"), (int)L(line, "w"), (int)L(line, "h"), true, (int)L(line, "clipTop"));
+                                ShowWindow(_emu, 5);
+                            }
+                            else _emu = IntPtr.Zero;
                             Reply(sock, "{\"ok\":" + (ok ? "true" : "false") + ",\"emu\":" + _emu.ToInt64() + "}");
                             // 第三方底座的窗口不是我们创建、也不会自己恢复显示：
                             // 每个候选都要挂上 WS_VISIBLE，否则 SetParent 之后它永远是隐藏的。

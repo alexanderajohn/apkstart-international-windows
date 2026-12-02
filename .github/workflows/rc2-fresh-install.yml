@@ -8,6 +8,9 @@ on:
       - 'src/core/provision.js'
       - 'src/core/sdk-archive.js'
       - 'src/main.js'
+      - 'src/core/agent.js'
+      - 'src/core/appwin.js'
+      - 'src/core/win/agent.ps1'
       - 'scripts/asi/windows-shell-smoke.ps1'
 permissions:
   contents: read

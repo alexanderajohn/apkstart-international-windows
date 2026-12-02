@@ -167,6 +167,7 @@ class WinAgent extends EventEmitter {
       cmd: 'embed', host: String(hostHwnd),
       x: Math.round(rect.x), y: Math.round(rect.y),
       w: Math.round(rect.w), h: Math.round(rect.h),
+      clipTop: Math.round(rect.clipTop || 0),
     };
     if (Array.isArray(targets) && targets.length) {
       req.target = targets.map((t) => String(t)).join(',');
