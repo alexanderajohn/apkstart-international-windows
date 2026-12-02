@@ -11,6 +11,11 @@ $root=Join-Path $env:RUNNER_TEMP ('asi-store-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root | Out-Null
 $reportDir=Join-Path $env:RUNNER_TEMP 'store-guest-evidence'
 New-Item -ItemType Directory -Path $reportDir -Force | Out-Null
+$dpiEvidence=Join-Path (Split-Path -Parent $original) 'dpi-evidence'
+if (!(Test-Path -LiteralPath (Join-Path $dpiEvidence 'dpi-build.json'))) {throw 'Verified Store DPI build evidence missing'}
+Copy-Item -LiteralPath $dpiEvidence -Destination (Join-Path $reportDir 'dpi-build') -Recurse
+$dpiBuild=Get-Content -Raw -LiteralPath (Join-Path $dpiEvidence 'dpi-build.json') | ConvertFrom-Json
+if (!$dpiBuild.verified) {throw 'Store DPI build was not verified'}
 $report=[ordered]@{commit=$env:GITHUB_SHA;host=(Get-CimInstance Win32_OperatingSystem).Caption;unsignedHash=$originalHash;installed=$false;activated=$false;policyVerified=$false;uninstalled=$false;success=$false}
 function Save-Report { $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $reportDir 'install-evidence.json') -Encoding UTF8 }
 $localState=Join-Path $env:LOCALAPPDATA "Packages\$pfn\LocalState"
@@ -42,6 +47,8 @@ try {
     $report.packageFullName=$installed.PackageFullName
     Save-Report
     $exe=Join-Path $installed.InstallLocation 'app\ApkStart International.exe'
+    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -cne $dpiBuild.afterSha256) {throw 'Installed executable differs from verified DPI build'}
+    $report.dpiBuildVerified=$true
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;

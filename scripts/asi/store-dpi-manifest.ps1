@@ -1,0 +1,73 @@
+# Build-only PE resource update, never run against an installed or published executable.
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$Evidence)
+$ErrorActionPreference='Stop'
+$exe=(Resolve-Path -LiteralPath $Executable).Path
+$repo=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+$expected=Join-Path $repo 'dist\store-preview\stage\app\ApkStart International.exe'
+if ($exe -ine $expected) {throw 'Only the private Store staging executable may be modified'}
+$evidenceFull=[IO.Path]::GetFullPath($Evidence)
+if ($evidenceFull -ine (Join-Path $repo 'dist\store-preview\dpi-evidence')) {throw 'Unexpected DPI evidence directory'}
+if (Test-Path -LiteralPath $evidenceFull) {throw 'DPI evidence already exists; use a fresh build'}
+New-Item -ItemType Directory -Path $evidenceFull | Out-Null
+$root=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Windows Kits\10\bin'
+$mt=Get-ChildItem -LiteralPath $root -Directory | Where-Object {$_.Name -match '^\d+\.\d+\.\d+\.\d+$'} | Sort-Object {[version]$_.Name} -Descending | ForEach-Object {Join-Path $_.FullName 'x64\mt.exe'} | Where-Object {Test-Path -LiteralPath $_} | Select-Object -First 1
+if (!$mt) {throw 'Windows SDK manifest tool unavailable'}
+function Invoke-Mt([string[]]$Arguments) {
+  & $mt @Arguments
+  if ($LASTEXITCODE -ne 0) {throw "Manifest tool failed: $LASTEXITCODE"}
+}
+function Read-Xml([string]$Path) {
+  $settings=New-Object System.Xml.XmlReaderSettings
+  $settings.DtdProcessing=[System.Xml.DtdProcessing]::Prohibit
+  $settings.XmlResolver=$null
+  $reader=[System.Xml.XmlReader]::Create($Path,$settings)
+  try {
+    $d=New-Object System.Xml.XmlDocument
+    $d.XmlResolver=$null
+    $d.Load($reader)
+    return ,$d
+  } finally {$reader.Dispose()}
+}
+# Semantic comparison ignores indentation and namespace prefixes, not element
+# names, namespace URIs, attributes, text or child order.
+function Shape([System.Xml.XmlElement]$Element) {
+  $attrs=@($Element.Attributes | Where-Object {$_.NamespaceURI -ne 'http://www.w3.org/2000/xmlns/'} | Sort-Object NamespaceURI,LocalName | ForEach-Object {
+    @($_.NamespaceURI,$_.LocalName,$_.Value) -join '|'
+  })
+  $children=@(foreach ($n in $Element.ChildNodes) {
+    if ($n.NodeType -eq [System.Xml.XmlNodeType]::Element) {Shape $n}
+    elseif ($n.NodeType -in @([System.Xml.XmlNodeType]::Text,[System.Xml.XmlNodeType]::CDATA)) {
+      if ($n.Value.Trim()) {[ordered]@{text=$n.Value.Trim()}}
+    }
+  })
+  return [ordered]@{namespace=$Element.NamespaceURI;name=$Element.LocalName;attributes=$attrs;children=$children}
+}
+$before=Join-Path $evidenceFull 'before.manifest.xml'
+$edited=Join-Path $evidenceFull 'requested.manifest.xml'
+$after=Join-Path $evidenceFull 'embedded.manifest.xml'
+$originalHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+Invoke-Mt @('-nologo',"-inputresource:$exe;#1","-out:$before")
+$d=Read-Xml $before
+$legacy=@($d.SelectNodes("//*[local-name()='dpiAware']"))
+if ($legacy.Count -ne 1 -or $legacy[0].NamespaceURI -cne 'http://schemas.microsoft.com/SMI/2005/WindowsSettings' -or $legacy[0].InnerText.Trim() -ine 'true/pm' -or $legacy[0].ParentNode.LocalName -ne 'windowsSettings') {throw 'Unexpected Electron legacy DPI declaration; review upstream manifest'}
+if ($d.SelectNodes("//*[local-name()='dpiAwareness']").Count -ne 0) {throw 'Modern DPI declaration already exists; review rather than overwrite'}
+$modern=$d.CreateElement('dpiAwareness','http://schemas.microsoft.com/SMI/2016/WindowsSettings')
+$modern.InnerText='PerMonitorV2, PerMonitor'
+$null=$legacy[0].ParentNode.AppendChild($modern)
+$d.Save($edited)
+# Replace only the existing RT_MANIFEST resource #1 before MSIX packing/signing.
+Invoke-Mt @('-nologo','-manifest',$edited,'-validate_manifest')
+Invoke-Mt @('-nologo','-manifest',$edited,"-outputresource:$exe;#1")
+Invoke-Mt @('-nologo',"-inputresource:$exe;#1","-out:$after")
+$actual=Read-Xml $after
+$desiredShape=Shape $d.DocumentElement | ConvertTo-Json -Depth 100 -Compress
+$actualShape=Shape $actual.DocumentElement | ConvertTo-Json -Depth 100 -Compress
+if ($actualShape -cne $desiredShape) {throw 'Embedded manifest differs from the requested change'}
+$actualModern=@($actual.SelectNodes("//*[local-name()='dpiAwareness']"))
+if ($actualModern.Count -ne 1 -or $actualModern[0].NamespaceURI -cne 'http://schemas.microsoft.com/SMI/2016/WindowsSettings' -or $actualModern[0].InnerText -cne 'PerMonitorV2, PerMonitor') {throw 'Modern DPI declaration did not embed correctly'}
+$hash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+if ($hash -ceq $originalHash) {throw 'Executable bytes did not change'}
+[ordered]@{legacy='true/pm';modern='PerMonitorV2, PerMonitor';beforeSha256=$originalHash;afterSha256=$hash;tool=(Get-Item -LiteralPath $mt).VersionInfo.FileVersion;verified=$true} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidenceFull 'dpi-build.json') -Encoding UTF8
+Write-Output 'STORE_DPI_MANIFEST_EMBEDDED_AND_VERIFIED'
+exit 0

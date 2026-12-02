@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {manifest,storeVersion,assertPayload}=require('../build/msix-preview.cjs');
+const {manifest,storeVersion,assertPayload,assertOnlyLauncherChanged}=require('../build/msix-preview.cjs');
 test('Partner Center identity and safe manifest',()=>{
   const m=manifest('1.0.0-rc.1');
   assert.match(m,/Name="ApkStartInternational\.ApkStartInternational"/);
@@ -27,4 +27,15 @@ test('exclude runtime, drivers, APKs, guest data and keys',()=>{
   for(const file of ['resources/runtime/foo.txt','resources/app/engine/custom.zip','other/emulator.exe','adb.exe','aehd.sys','a.apk','a.apks','a.xapk','userdata.img','disk.qcow2','image.iso','private.pfx','private.p12']){
     assert.throws(()=>assertPayload([{file}]),/Disallowed/);
   }
+});
+
+test('Store DPI build permits only the staged launcher bytes to change',()=>{
+  const exe={file:'ApkStart International.exe',size:100,sha256:'old'};
+  const other={file:'resources/app/src/main.js',size:42,sha256:'same'};
+  const patched={...exe,size:101,sha256:'new'};
+  assert.doesNotThrow(()=>assertOnlyLauncherChanged([exe,other],[patched,other]));
+  assert.throws(()=>assertOnlyLauncherChanged([exe,other],[exe,other]),/Expected staged launcher/);
+  assert.throws(()=>assertOnlyLauncherChanged([exe,other],[patched,{...other,sha256:'changed'}]),/Unexpected Store staging change/);
+  assert.throws(()=>assertOnlyLauncherChanged([exe,other],[patched]),/file count/);
+  assert.throws(()=>assertOnlyLauncherChanged([exe,other],[patched,patched]),/Duplicate/);
 });

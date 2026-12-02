@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/store-msix-guest.yml'
       - 'scripts/asi/store-guest-smoke.ps1'
+      - 'build/msix-preview.cjs'
+      - 'scripts/asi/store-dpi-manifest.ps1'
+      - 'test/store-msix-preview.test.cjs'
       - 'src/**'
       - 'test/store-release-gate.test.cjs'
       - 'test/sdk-archive-download.test.cjs'

@@ -33,6 +33,22 @@ function assertPayload(files){
       throw Error('Disallowed runtime, driver, guest data or certificate in preview: '+file.file);
   }
 }
+// The Store-specific PE manifest change must not change any other payload file.
+function assertOnlyLauncherChanged(before,after){
+  if(before.length!==after.length)throw Error('Store staging file count changed');
+  const old=new Map(before.map(f=>[f.file,f]));
+  if(old.size!==before.length||new Set(after.map(f=>f.file)).size!==after.length)throw Error('Duplicate payload paths');
+  let changed=false;
+  for(const f of after){
+    const prior=old.get(f.file);
+    if(!prior)throw Error('Unexpected Store staging file: '+f.file);
+    if(f.file===exe){
+      if(!f.size||f.sha256===prior.sha256)throw Error('Expected staged launcher manifest change');
+      changed=true;
+    } else if(f.sha256!==prior.sha256||f.size!==prior.size)throw Error('Unexpected Store staging change: '+f.file);
+  }
+  if(!changed)throw Error('Store launcher missing');
+}
 function makeappx(){
   const base=path.join(process.env['ProgramFiles(x86)']||'C:\\Program Files (x86)','Windows Kits','10','bin');
   const versions=fs.readdirSync(base).filter(x=>/^\d+\.\d+\.\d+\.\d+$/.test(x)).sort((a,b)=>b.localeCompare(a,'en',{numeric:true}));
@@ -52,11 +68,21 @@ async function main(){
   const version=storeVersion(pkg.version);
   fs.mkdirSync(out,{recursive:false});
   const report=path.join(out,'candidate-files.json');
-  await run(['create',payload,report,revision]);
   const stage=path.join(out,'stage');
   const appDir=path.join(stage,'app');
   fs.mkdirSync(stage);fs.cpSync(payload,appDir,{recursive:true,errorOnExist:true,force:false});
+  if(JSON.stringify(await inventory(appDir))!==JSON.stringify(files))throw Error('Store staging copy differs before DPI patch');
+  const ps = path.join(process.env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+  execFileSync(ps,['-NoProfile','-NonInteractive','-File',path.join(root,'scripts','asi','store-dpi-manifest.ps1'),
+    '-Executable',path.join(appDir,exe),'-Evidence',path.join(out,'dpi-evidence')],{stdio:'inherit',windowsHide:true});
+  const patched=await inventory(appDir);
+  assertPayload(patched);
+  assertOnlyLauncherChanged(files,patched);
+  if(JSON.stringify(await inventory(payload))!==JSON.stringify(files))throw Error('Standalone payload changed');
   assertStandalone(appDir,{label:'MSIX preview payload'});
+  // The inventory now describes the exact Store-staged bytes, not the
+  // pre-patch standalone executable. Unpacked MSIX is checked against it.
+  await run(['create',appDir,report,revision]);
   await run(['verify',appDir,report,revision]);
   const assetDir=path.join(stage,'Assets');fs.mkdirSync(assetDir);
   for(const a of assets)fs.copyFileSync(path.join(root,'build','store-assets',a),path.join(assetDir,a),fs.constants.COPYFILE_EXCL);
@@ -78,7 +104,6 @@ async function main(){
     '  if ($entries.Count -ne 1 -or $entries[0].Length -le 0) { throw "Missing, duplicate or empty package part: $name" }',
     '} } finally { $zip.Dispose() }'
   ].join('\n');
-  const ps = path.join(process.env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
   execFileSync(ps,['-NoProfile','-NonInteractive','-Command',archiveCheck],{
     env:{...process.env,ASI_MSIX_ARCHIVE:file},stdio:'inherit',windowsHide:true
   });
@@ -94,4 +119,4 @@ async function main(){
   console.log('Not installed, not signed, not certified. Do not submit.');
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});
-module.exports={manifest,storeVersion,assertPayload};
+module.exports={manifest,storeVersion,assertPayload,assertOnlyLauncherChanged};
