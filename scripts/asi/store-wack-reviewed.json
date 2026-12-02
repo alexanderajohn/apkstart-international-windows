@@ -1,0 +1,204 @@
+{
+  "source": {
+    "run": 46841405147,
+    "artifact": 15585171621,
+    "revision": "9dfcc44da621d55c097531ac1ff374570c4b0e48",
+    "wackXmlSha256": "97FBE94A962938A523A2BE01989B4E700FB068AA4E857B954C0756F07F56C9B6"
+  },
+  "host": "Microsoft Windows Server 2025 Datacenter",
+  "wackKit": "10.0.26100.9457 (WinBuild.160101.0800)",
+  "packageFullName": "ApkStartInternational.ApkStartInternational_1.0.0.0_x64__d8dbpa8ww8fg2",
+  "wack": "WARNING",
+  "wackPartial": "FALSE",
+  "wackExitCode": 0,
+  "wackTests": [
+    {
+      "name": "Install signed driver and executable files",
+      "optional": "TRUE",
+      "result": "PASS"
+    },
+    {
+      "name": "User account control run level",
+      "optional": "TRUE",
+      "result": "PASS"
+    },
+    {
+      "name": "Application count",
+      "optional": "TRUE",
+      "result": "PASS"
+    },
+    {
+      "name": "App manifest",
+      "optional": "FALSE",
+      "result": "PASS"
+    },
+    {
+      "name": "File association verbs",
+      "optional": "TRUE",
+      "result": "PASS"
+    },
+    {
+      "name": "Registry checks",
+      "optional": "TRUE",
+      "result": "PASS"
+    },
+    {
+      "name": "Enterprise Features",
+      "optional": "FALSE",
+      "result": "PASS"
+    },
+    {
+      "name": "Resource Packages",
+      "optional": "FALSE",
+      "result": "PASS"
+    },
+    {
+      "name": "Banned file analyzer",
+      "optional": "FALSE",
+      "result": "PASS"
+    },
+    {
+      "name": "Private code signing",
+      "optional": "FALSE",
+      "result": "PASS"
+    },
+    {
+      "name": "App resources",
+      "optional": "TRUE",
+      "result": "PASS"
+    },
+    {
+      "name": "Branding",
+      "optional": "FALSE",
+      "result": "PASS"
+    },
+    {
+      "name": "Debug configuration",
+      "optional": "TRUE",
+      "result": "PASS"
+    },
+    {
+      "name": "Special use capabilities",
+      "optional": "FALSE",
+      "result": "PASS"
+    },
+    {
+      "name": "ExclusiveTo attribute",
+      "optional": "FALSE",
+      "result": "PASS"
+    },
+    {
+      "name": "Type location",
+      "optional": "FALSE",
+      "result": "PASS"
+    },
+    {
+      "name": "Type name case-sensitivity",
+      "optional": "FALSE",
+      "result": "PASS"
+    },
+    {
+      "name": "Type name correctness",
+      "optional": "FALSE",
+      "result": "PASS"
+    },
+    {
+      "name": "General metadata correctness",
+      "optional": "TRUE",
+      "result": "PASS"
+    },
+    {
+      "name": "Properties",
+      "optional": "FALSE",
+      "result": "PASS"
+    },
+    {
+      "name": "Archive files usage",
+      "optional": "TRUE",
+      "result": "PASS"
+    },
+    {
+      "name": "Blocked executables",
+      "optional": "TRUE",
+      "result": "FAIL"
+    },
+    {
+      "name": "Platform appropriate files",
+      "optional": "TRUE",
+      "result": "PASS"
+    },
+    {
+      "name": "DPIAwarenessValidation",
+      "optional": "FALSE",
+      "result": "WARNING"
+    }
+  ],
+  "wackFindingDetails": [
+    {
+      "index": "88",
+      "name": "Blocked executables",
+      "messages": [
+        "File C:\\Program Files\\WindowsApps\\ApkStartInternational.ApkStartInternational_1.0.0.0_x64__d8dbpa8ww8fg2\\app\\ApkStart International.exe contains a reference to a \"Launch Process\" related API kernel32.dll!CreateProcessW",
+        "File ApkStart International.exe contains a blocked executable reference to \"CSI\".",
+        "File ApkStart International.exe contains a blocked executable reference to \"CmD\".",
+        "File ApkStart International.exe contains a blocked executable reference to \"REG\".",
+        "File ApkStart International.exe contains a blocked executable reference to \"cdb\".",
+        "File ApkStart International.exe contains a blocked executable reference to \"DNx\".",
+        "File ApkStart International.exe contains a blocked executable reference to \"cmd.exe\".",
+        "File ApkStart International.exe contains a blocked executable reference to \"bash\".",
+        "File chrome_100_percent.pak contains a blocked executable reference to \"CSi\".",
+        "File chrome_200_percent.pak contains a blocked executable reference to \"ReG\".",
+        "File chrome_200_percent.pak contains a blocked executable reference to \"CSi\".",
+        "File dxcompiler.dll contains a blocked executable reference to \"BasH\".",
+        "File dxcompiler.dll contains a blocked executable reference to \"reg\".",
+        "File icudtl.dat contains a blocked executable reference to \"Reg\".",
+        "File resources.pak contains a blocked executable reference to \"CDB\".",
+        "File resources.pak contains a blocked executable reference to \"reG\".",
+        "File resources.pak contains a blocked executable reference to \"dnX\".",
+        "File resources.pak contains a blocked executable reference to \"CSi\".",
+        "File resources.pak contains a blocked executable reference to \"cmd\".",
+        "File resources.pak contains a blocked executable reference to \"BASh\".",
+        "File resources.pak contains a blocked executable reference to \"\\rEg\".",
+        "File vk_swiftshader.dll contains a blocked executable reference to \"reg\".",
+        "File zh-CN.pak contains a blocked executable reference to \"Cmd\".",
+        "File agent.ps1 contains a blocked executable reference to \"cmd\".",
+        "File agent.ps1 contains a blocked executable reference to \"PowerShell\".",
+        "File windowctl.ps1 contains a blocked executable reference to \"powershell\"."
+      ]
+    },
+    {
+      "index": "92",
+      "name": "DPIAwarenessValidation",
+      "messages": [
+        "Failed to process the binary C:\\Program Files\\WindowsApps\\ApkStartInternational.ApkStartInternational_1.0.0.0_x64__d8dbpa8ww8fg2\\app\\ApkStart International.exe.",
+        "The app ApkStartInternational.ApkStartInternational_1.0.0.0_x64__d8dbpa8ww8fg2 is not DPI Aware."
+      ]
+    }
+  ],
+  "activationContextProbe": {
+    "callerPackageQueryStatus": 15700,
+    "callerIs64Bit": true,
+    "probes": [
+      {
+        "label": "installed PE",
+        "status": "Access is denied",
+        "win32Error": 5
+      },
+      {
+        "label": "same bytes, short filename",
+        "status": "SUCCESS",
+        "win32Error": 0
+      },
+      {
+        "label": "same bytes, spaced filename",
+        "status": "SUCCESS",
+        "win32Error": 0
+      },
+      {
+        "label": "extracted manifest XML",
+        "status": "SUCCESS",
+        "win32Error": 0
+      }
+    ]
+  }
+}

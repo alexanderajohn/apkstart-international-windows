@@ -36,3 +36,49 @@ test('independent DPI check rejects missing actual native evidence',()=>{
   const r=evaluate({...fixture(),...patch},context);assert.equal(r.independentDpiPass,false);assert.equal(r.previewGatePass,false);
  }
 });
+
+const reviewed=require('../scripts/asi/store-wack-reviewed.json');
+function reviewedFixture(){
+ return {...fixture(),...JSON.parse(JSON.stringify(reviewed)),wackFullPass:false};
+}
+test('only exact reviewed legacy findings can pass development QA; strict preview and publication stay blocked',()=>{
+ const e=reviewedFixture();
+ const r=evaluate(e,context);
+ assert.equal(r.developmentQaPass,true);
+ assert.equal(r.wackDisposition,'REVIEWED_LEGACY_WARNING');
+ assert.equal(r.wackFullPass,false);
+ assert.equal(r.previewGatePass,false);
+ assert.equal(r.publicationReady,false);
+});
+test('review is not a blanket exception for optional failures, DPI warnings or access errors',()=>{
+ const changes=[
+  e=>e.host='Windows 11',
+  e=>e.wackKit='different build',
+  e=>e.wackFindingDetails[0].messages.push('new blocked executable'),
+  e=>e.wackFindingDetails[1].messages[0]='different DPI warning',
+  e=>e.wackTests[0].result='FAIL',
+  e=>e.wackTests[23].result='FAIL',
+  e=>e.wackTests.pop(),
+  e=>e.wackPartial='TRUE',
+  e=>e.wackToolError='timeout',
+  e=>e.activationContextProbe.probes[0].win32Error=0,
+  e=>e.activationContextProbe.probes[1].win32Error=5,
+  e=>e.activationContextProbeError='probe failed',
+  e=>e.actualWindowPerMonitorV2=false,
+  e=>e.functionalSuccess=false,
+  e=>e.policy.licenseBlocked=false
+ ];
+ for(const change of changes){
+  const e=reviewedFixture();change(e);
+  const r=evaluate(e,context);assert.equal(r.developmentQaPass,false,String(change));assert.equal(r.publicationReady,false);
+ }
+ const e=reviewedFixture();assert.equal(evaluate(e,{...context,wackHash:null}).developmentQaPass,false);
+ assert.equal(evaluate(e,{...context,wackHash:'d'.repeat(64)}).developmentQaPass,false);
+});
+test('review comparison ignores ordering only',()=>{
+ const e=reviewedFixture();
+ e.wackTests.reverse();e.wackFindingDetails.reverse();e.wackFindingDetails[0].messages.reverse();e.activationContextProbe.probes.reverse();
+ assert.equal(evaluate(e,context).developmentQaPass,true);
+ e.wackFindingDetails[0].messages.push(e.wackFindingDetails[0].messages[0]);
+ assert.equal(evaluate(e,context).developmentQaPass,false);
+});

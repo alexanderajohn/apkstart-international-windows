@@ -13,6 +13,7 @@ on:
       - 'src/**'
       - 'scripts/asi/store-install-smoke.ps1'
       - 'scripts/asi/store-qa-gate.cjs'
+      - 'scripts/asi/store-wack-reviewed.json'
       - 'test/store-qa-gate.test.cjs'
       - '.github/workflows/store-msix-preview.yml'
   workflow_dispatch:
@@ -75,12 +76,13 @@ jobs:
           $p = @(Get-ChildItem -LiteralPath 'dist/store-preview' -Filter '*.msix' -File)
           if ($p.Count -ne 1) { throw 'Expected one MSIX' }
           ./scripts/asi/store-install-smoke.ps1 -Package $p[0].FullName -RunWack -SeparateWackGate
-      - name: Strict preview gate (native evidence and original WACK result)
+      - name: Development QA (strict functional checks; reviewed WACK diagnostics)
+        id: qa
         shell: pwsh
         run: |
           $p = @(Get-ChildItem -LiteralPath 'dist/store-preview' -Filter '*.msix' -File)
           if ($p.Count -ne 1) { throw 'Expected one MSIX' }
-          node scripts/asi/store-qa-gate.cjs (Join-Path $env:RUNNER_TEMP 'store-install-evidence') $p[0].FullName
+          node scripts/asi/store-qa-gate.cjs (Join-Path $env:RUNNER_TEMP 'store-install-evidence') $p[0].FullName --development-qa
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: failure()
@@ -97,6 +99,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() && steps.qa.outputs.strict_preview_pass == 'true'
         with:
           name: ApkStart-International-Store-MSIX-Packaging-Preview
           path: |
