@@ -4,8 +4,14 @@ const root=path.resolve(__dirname,'..'),read=p=>fs.readFileSync(path.join(root,p
 test('all APK entry points converge on main-process native approval',()=>{
  const s=read('src/main.js');
  assert.match(s,/ipcMain\.handle\('apk:install'[\s\S]*?runInstall\(filePath\)/);
- assert.match(s,/if \(args\.apk\) \{ runInstall\(args\.apk\)/);
- assert.match(s,/if \(args\.apk\) runInstall\(args\.apk\)/);
+ assert.match(s,/if \(args\.apk\) \{[\s\S]*?installFromShell\(file\)\.catch\(reportShellError\)/);
+ assert.match(s,/if \(shellApk\) installFromShell\(path\.resolve\(shellApk\)\)/);
+ const flow=s.slice(s.indexOf('async function installFromShell('),s.indexOf('function reportShellError('));
+ assert.match(flow,/await runInstall\(filePath, \{openAfterInstall:true\}\)/);
+ assert.match(flow,/if \(!result\?\.app\?\.package\) return;/);
+ assert.match(flow,/store\.profiles\.currentId\(\) !== profileId/);
+ assert.match(flow,/await runLaunch\(result\.app\.package\)/);
+ assert.ok(flow.indexOf('await runInstall')<flow.indexOf('await runLaunch'));
  assert.ok(s.includes("const preview=await prepareInstall(filePath,profileId);"));
  assert.ok(s.includes("await withApprovedCopy(preview, store.profiles.currentId()"));
  assert.ok(s.includes("defaultId:0,cancelId:0,noLink:true"));
