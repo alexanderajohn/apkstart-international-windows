@@ -5,6 +5,7 @@ const { Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { execFile } = require('node:child_process');
 const { validPackageName } = require('./pkgname');
+const {isTransientAdbError}=require('./adb-transport');
 
 // Hash the bytes written to the child's stdin. An uncommitted Android session
 // can receive bytes before the digest is known, but cannot publish the package.
@@ -60,10 +61,7 @@ async function writePart(client, session, index, part, platform = process.platfo
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-function transportInterrupted(error) {
-  return ['ADB_DISCONNECTED','ADB_WRITE_INTERRUPTED','EPIPE','ECONNRESET','EOF',255].includes(error?.code) ||
-    /device offline|device .*not found|no devices\/emulators found|closed transport|connection reset|unexpected EOF/i.test(String(error?.raw || error?.message || ''));
-}
+const transportInterrupted=isTransientAdbError;
 
 // A boot-completed property alone does not mean Package Manager is stable.
 // Require consecutive read-only probes on the original, authorized guest.
@@ -164,7 +162,7 @@ async function installSession(client, parts, { pkg, replace, grant, checkGuest, 
       throw Error('Check the package in this Profile before retrying. Android commit result: ' +
         pkg + ' (session ' + id + '): ' + diagnostic, { cause: error });
     }
-    const interrupted = ['ADB_WRITE_INTERRUPTED','EPIPE','ECONNRESET','EOF'].includes(error.code);
+    const interrupted = transportInterrupted(error);
     const reconnected = !commitSent && interrupted && recoverWrite && await recoverWrite();
     let abandoned = false;
     try {

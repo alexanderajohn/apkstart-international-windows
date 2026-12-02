@@ -6,6 +6,7 @@
  * Only read-only adb queries; no emulator startup, connect, repair or reset.
  */
 const {expectedAvd,extractAvd}=require('./runtime-readiness');
+const {isTransientAdbError,disconnectedError}=require('./adb-transport');
 const SERIAL=/^emulator-[0-9]{4,5}$/;
 function assertProfileUnchanged(expected,getProfileId){
   if(typeof getProfileId!=='function'||getProfileId()!==expected)
@@ -36,7 +37,7 @@ async function assertProfileGuest({expectedProfileId,getProfileId,client,serial,
   try{
     const result=await client.exec(['emu','avd','name'],{timeout:8000});
     name=extractAvd(result?.stdout);
-  }catch(_){}
+  }catch(error){if(isTransientAdbError(error))throw disconnectedError(error);}
   // Strict identity is essential when the app has several profiles and can
   // leave detached emulator processes behind. Missing result is NOT a match.
   if(client.serial!==serial)throw Error('ADB target changed during operation');

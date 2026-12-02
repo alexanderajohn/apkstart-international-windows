@@ -10,7 +10,7 @@
 const { spawn, execFile } = require('child_process');
 const net = require('net');
 const fs = require('fs');
-const { identifyGuest, identifyStartedGuest, readOwner, recordOwner, verifyOwner } = require('./runtime-owner');
+const { identifyGuest, identifyStartedGuest, readOwner, recordOwner, verifyOwner, verifyOwnerWhenReady } = require('./runtime-owner');
 const path = require('path');
 const { AdbClient, isUnauthorizedError } = require('./adb');
 const store = require('./store');
@@ -55,6 +55,7 @@ class Runtime {
     // that may belong to another profile, Android Studio or another app.
     this._profileOwnedRuntime = false;
     this.installing = false;
+    this._apkOperations = 0;
     this.lastActivity = Date.now();
     this._watchdog = null;
     this._client = null;
@@ -348,9 +349,9 @@ class Runtime {
       }
       const c = this.client();
       if (await c.isOnline()) {
-        await verifyOwner(c, store.profiles, profileId);
+        await verifyOwnerWhenReady(c, store.profiles, profileId);
         await this.prepare(c);
-        return { ok: true, client: c, reused: true };
+        return { ok: true, client: c, engine:'emulator', reused: true };
       }
     }
 
@@ -437,7 +438,7 @@ class Runtime {
       this.lastActivity = Date.now();
       this.emuSerial = st.serial || this.emulator.serial;
       const client = this.client(this.emuSerial);
-      if (st.reused) await verifyOwner(client, store.profiles, profileId);
+      if (st.reused) await verifyOwnerWhenReady(client, store.profiles, profileId);
       else {
         const owner = api34
           ? await identifyStartedGuest(client, store.profiles, profileId, previousReadyBoot)
@@ -460,11 +461,26 @@ class Runtime {
   // ---------------- 预热（像 WSA 一样让环境常驻） ----------------
 
   /** 空闲时保存 quickboot 快照：只在没有应用窗口时写盘，避免和应用启动抢 I/O */
+  get apkOperationBusy() { return (this._apkOperations || 0)>0; }
+
+  // A snapshot pauses the guest; do not allow it to race package writes or
+  // activity startup. An already-running checkpoint must finish first.
+  async withApkOperation(action) {
+    this._apkOperations=(this._apkOperations||0)+1;
+    try {
+      if(this.emulator._snapshotWrite)await this.emulator._snapshotWrite.catch(()=>false);
+      return await action();
+    } finally {
+      this._apkOperations--;
+      if(!this.apkOperationBusy && this.emulator.running())this._armSnapshotSave(20000);
+    }
+  }
+
   _armSnapshotSave(delay = 20000) {
     if (!this.emulator.running()) return;
     this.emulator.scheduleSnapshotSave(this.adbPath(), {
       delay,
-      isIdle: () => this._activeApps.size === 0,
+      isIdle: () => !this.apkOperationBusy && !this.vmStarting && this._activeApps.size === 0,
     });
   }
 
@@ -481,7 +497,7 @@ class Runtime {
    */
   forceSnapshotSave(delay = 3000) {
     if (!this.emulator.running()) return;
-    this.emulator.scheduleSnapshotSave(this.adbPath(), { delay, isIdle: () => true });
+    this.emulator.scheduleSnapshotSave(this.adbPath(), { delay, isIdle: () => !this.apkOperationBusy && !this.vmStarting });
   }
 
   /**
@@ -891,8 +907,11 @@ class Runtime {
     const id = store.profiles.currentId();
     const owner = readOwner(store.profiles,id);
     const client = this.client(owner?.serial || this.emuSerial);
-    if (owner && await client.deviceState() === 'device') {
-      await verifyOwner(client, store.profiles, id, owner);
+    const state = owner ? await client.deviceState() : 'no-device';
+    const ownedPortAlive = owner && ['offline','no-device'].includes(state) &&
+      (this.emulator.running() || (await this.emulatorPorts()).includes(Number(owner.serial.slice(9))));
+    if (owner && (state === 'device' || ownedPortAlive)) {
+      await verifyOwnerWhenReady(client, store.profiles, id, owner);
       this.emuSerial = owner.serial;
       this.emulator.port = Number(owner.serial.slice(9));
       this._profileOwnedRuntime = true;
@@ -1145,6 +1164,7 @@ class Runtime {
   startWatchdog() {
     if (this._watchdog) return;
     this._watchdog = setInterval(async () => {
+      if(this.apkOperationBusy || this.vmStarting)return;
       const s = this.settings;
       // 方向自愈：应用启动 / Activity 重建 / 系统弹窗都可能把 user-rotation 或
       // 「忽略应用方向请求」改回去。一旦被改回去，横屏面板上的画面就会躺倒 90°
@@ -1159,11 +1179,11 @@ class Runtime {
         const online = await this.client().isOnline().catch(() => false);
         if (!online) return;
       }
-      if (this._activeApps.size > 0 || Date.now() - this.lastActivity < limit) return;
+      if (this.apkOperationBusy || this.vmStarting || this._activeApps.size > 0 || Date.now() - this.lastActivity < limit) return;
       try {
         const running = await this.client().runningPackages();
         const alive = running.filter((p) => !/launcher|systemui|settings|inputmethod|android\.systemui/i.test(p));
-        if (alive.length === 0) await this.stop();
+        if (alive.length === 0 && !this.apkOperationBusy && !this.vmStarting) await this.stop();
         else this.lastActivity = Date.now();
       } catch (_) { /* ignore */ }
     }, 60000);

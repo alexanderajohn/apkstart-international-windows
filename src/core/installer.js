@@ -8,7 +8,7 @@ const { parseBundle } = require('./apk-bundle');
 const path = require('path');
 const { sha256File } = require('./smartcheck');
 const { shortcutIdentity } = require('./shortcut-profile');
-const { readOwner, verifyOwner, waitForOwnedReconnect } = require('./runtime-owner');
+const { readOwner, verifyOwner, verifyOwnerWhenReady, waitForOwnedReconnect } = require('./runtime-owner');
 const { installSession, waitForInstallReady, confirmInstalledParts } = require('./install-session');
 const store = require('./store');
 const { autoGrantEnabled } = require('./permission-policy');
@@ -130,7 +130,7 @@ class Installer {
     const serial = client.serial;
     const owner = rt.engine === 'emulator' ? readOwner(store.profiles, expectedProfileId) : null;
     const checkGuest = () => rt.engine === 'emulator'
-      ? verifyOwner(client, store.profiles, expectedProfileId, owner)
+      ? verifyOwnerWhenReady(client, store.profiles, expectedProfileId, owner)
       : assertProfileGuest({ expectedProfileId, getProfileId: () => store.profiles.currentId(), client, serial, engine: rt.engine });
     if (owner) {
       onProgress({stage:'runtime',message:'Waiting for a stable Android package manager…'});

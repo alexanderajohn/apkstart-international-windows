@@ -162,3 +162,51 @@ test('shutdown keeps prior snapshot bytes and marks them stale before stopping o
   assert.equal(saves, 2);
   assert.equal(stops, 3);
 });
+
+
+test('a raw adb offline failure between AVD and boot-id checks is retried without replacing ownership', async()=>{
+ const {identifyStartedGuest,verifyOwnerWhenReady}=require('../src/core/runtime-owner');
+ const boot=randomUUID(),id='default',serial='emulator-5554';
+ const profiles={currentId:()=>id};let reads=0, waits=0, actual=boot;
+ const client={serial,deviceState:async()=>'device',exec:async args=>{
+   if(args[0]==='emu')return {stdout:'apkstart\nOK'};
+   if(++reads===1)throw Object.assign(Error('Command failed'),{code:1,raw:'adb.exe: device offline'});
+   return {stdout:actual};
+ }};
+ assert.deepEqual(await identifyStartedGuest(client,profiles,id,boot,{pause:async()=>{waits++;},attempts:3}),{profileId:id,serial,boot});
+ assert.equal(waits,1);
+ const owner={profileId:id,serial,boot};
+ reads=0;assert.equal(await verifyOwnerWhenReady(client,profiles,id,owner,{pause:async()=>{},attempts:3}),true);
+ actual=randomUUID();
+ await assert.rejects(verifyOwnerWhenReady(client,profiles,id,owner,{pause:async()=>{},attempts:3}),/boot identity changed/);
+ client.deviceState=async()=>'unauthorized';
+ await assert.rejects(verifyOwnerWhenReady(client,profiles,id,owner,{pause:async()=>assert.fail('authorization is not retryable'),attempts:3}),/unauthorized/);
+});
+
+test('a verified already-reconnected guest permits pre-commit cleanup without server reset',async()=>{
+ const {waitForOwnedReconnect}=require('../src/core/runtime-owner');
+ const boot=randomUUID(),id='default',serial='emulator-5554';
+ const client={serial,deviceState:async()=>'device',exec:async args=>({stdout:args[0]==='emu'?'apkstart\nOK':boot})};
+ assert.equal(await waitForOwnedReconnect(client,{currentId:()=>id},id,{profileId:id,serial,boot}),true);
+});
+
+test('APK operations wait for an in-flight snapshot and suppress new snapshots through launch',async()=>{
+ const {Runtime}=require('../src/core/engine');
+ let complete,allowed,entered=false;
+ const runtime=Object.assign(Object.create(Runtime.prototype),{
+   _apkOperations:0,_activeApps:new Set(),vmStarting:false,
+   adbPath:()=> 'adb', emulator:{running:()=>true,_snapshotWrite:new Promise(r=>complete=r),
+   scheduleSnapshotSave:(_path,opts)=>{allowed=opts.isIdle;}}
+ });
+ runtime._armSnapshotSave();
+ assert.equal(allowed(),true);
+ const work=runtime.withApkOperation(async()=>{entered=true;assert.equal(allowed(),false);return 'ok';});
+ assert.equal(entered,false);
+ assert.equal(allowed(),false);
+ complete(true);
+ assert.equal(await work,'ok');
+ assert.equal(entered,true);
+ assert.equal(allowed(),true);
+ await assert.rejects(runtime.withApkOperation(async()=>{throw Error('test failure');}),/test failure/);
+ assert.equal(runtime.apkOperationBusy,false);
+});

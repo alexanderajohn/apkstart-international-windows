@@ -990,8 +990,9 @@ async function runInstall(filePath, {openAfterInstall = false} = {}) {
       }
       send('install:progress', progress);
     };
-    const result = await withApprovedCopy(preview, store.profiles.currentId(), staged =>
-      installer.install(staged, existing, onProgress));
+    const result = await runtime.withApkOperation(async () =>
+      await withApprovedCopy(preview, store.profiles.currentId(), staged =>
+        installer.install(staged, existing, onProgress)));
     send('install:done', result);
     // 新建的桌面图标要让资源管理器立刻刷新，否则用户会以为「没创建快捷方式」
     windowctl.refreshShell().catch(() => {});
@@ -1091,6 +1092,7 @@ let launchInFlight = null;
 let accelWarned = false;
 
 async function runLaunch(pkg) {
+  if (installBusy) throw Error('An APK installation is in progress');
   if (store.profileSwitching) throw Error('Android Profile is switching');
   if (backupBusy) throw new Error('Backup or restore is in progress');
   // A bare --launch name from a Windows shortcut must never address a guest
@@ -1108,7 +1110,7 @@ async function runLaunch(pkg) {
   }
   if (store.profileSwitching || store.profiles.currentId() !== selected) throw Error('Android Profile changed while waiting to launch');
   const entry = { pkg };
-  entry.promise = launchOne(pkg).finally(() => {
+  entry.promise = runtime.withApkOperation(() => launchOne(pkg)).finally(() => {
     if (launchInFlight === entry) launchInFlight = null;
   });
   launchInFlight = entry;
