@@ -363,15 +363,28 @@ console.log(id);
     if ($LASTEXITCODE -ne 0 -or $avd[0].Trim() -cne ('apkstart_'+$profileId)) {throw 'AVD ownership changed before cleanup'}
     & $adb -s $owner.serial emu kill
     if ($LASTEXITCODE -ne 0) {throw 'Could not stop owned guest'}
+    # Verify the exact serial is no longer registered, rather than asking a
+    # stopped guest for its AVD name in the finally block.
+    $deadline=(Get-Date).AddSeconds(60)
+    $gone=$false
+    do {
+      $devices=@(& $adb devices)
+      if ($LASTEXITCODE -eq 0) {
+        $gone=-not ($devices -match ('^'+[regex]::Escape($owner.serial)+'\s'))
+      }
+      if (!$gone) {Start-Sleep -Seconds 2}
+    } until ($gone -or (Get-Date) -ge $deadline)
+    if (!$gone) {throw 'Owned guest did not disappear from ADB'}
+    $report.guestStopped=$true
+    Save-Report
     Get-Process -Name 'ApkStart International' -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe} | Stop-Process -Force
 
     Remove-AppxPackage -Package $installed.PackageFullName -ErrorAction Stop
     if (Get-AppxPackage -Name $identity.name) {throw 'Package remained registered after uninstall'}
     $report.uninstalled=$true
     if ((Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash -cne $originalHash) {throw 'Unsigned submission bytes changed during testing'}
-    $report.success=$true
+    $report.installLifecyclePassed=$true
     Save-Report
-    Write-Output 'MSIX_INSTALL_ACTIVATE_POLICY_PROFILE_BACKUP_RESTART_UNINSTALL_OK'
 } catch {
     $report.error=$_.Exception.Message
     $log=Join-Path $localState 'data\logs\app.log'
@@ -379,7 +392,7 @@ console.log(id);
     Save-Report
     throw
 } finally {
-    if ($profileId -and $adb -and $owner -and $owner.profileId -ceq $profileId -and $owner.serial -match '^emulator-\d+$') {
+    if (!$report.guestStopped -and $profileId -and $adb -and $owner -and $owner.profileId -ceq $profileId -and $owner.serial -match '^emulator-\d+$') {
       try {
         $avd=@(& $adb -s $owner.serial emu avd name 2>$null)
         if ($LASTEXITCODE -eq 0 -and $avd.Count -gt 0 -and $avd[0].Trim() -ceq ('apkstart_'+$profileId)) { & $adb -s $owner.serial emu kill }
@@ -393,3 +406,14 @@ console.log(id);
     }
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
+# This code is unreachable if the try/catch threw. Verify cleanup independently
+# before returning success; do not let stale native ADB exit codes determine CI.
+if (!$report.installLifecyclePassed -or !$report.guestStopped -or !$report.guestLaunched -or !$report.uninstalled) {throw 'Required guest evidence missing'}
+if (Get-AppxPackage -Name $identity.name) {throw 'Package still installed after cleanup'}
+if (Test-Path -LiteralPath $root) {throw 'Temporary test package directory remains'}
+if ($cert -and ((Test-Path -LiteralPath "Cert:\LocalMachine\TrustedPeople\$($cert.Thumbprint)") -or (Test-Path -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)"))) {throw 'Temporary signing certificate remains'}
+$report.cleanupVerified=$true
+$report.success=$true
+Save-Report
+Write-Output 'MSIX_INSTALL_ACTIVATE_POLICY_PROFILE_BACKUP_RESTART_UNINSTALL_OK'
+exit 0

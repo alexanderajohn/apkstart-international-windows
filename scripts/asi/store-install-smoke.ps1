@@ -88,6 +88,35 @@ public static class AsiDpiEvidence {
     } catch {
       $report.dpiEvidenceError=$_.Exception.Message
     }
+    # Inspect embedded RT_MANIFEST independently of the running DPI mode.
+    # Do not rewrite Electron's manifest or change WindowsApps permissions.
+    try {
+      $mtRoot=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Windows Kits\10\bin'
+      $mt=Get-ChildItem -LiteralPath $mtRoot -Directory | Where-Object {$_.Name -match '^\d+\.\d+\.\d+\.\d+$'} | Sort-Object {[version]$_.Name} -Descending | ForEach-Object {Join-Path $_.FullName 'x64\mt.exe'} | Where-Object {Test-Path -LiteralPath $_} | Select-Object -First 1
+      if (!$mt) {throw 'Windows SDK mt.exe not found'}
+      $copy=Join-Path $root 'dpi-launcher.exe'
+      Copy-Item -LiteralPath $exe -Destination $copy
+      if ((Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash) {throw 'DPI diagnostic copy differs'}
+      foreach ($target in @(@{name='installed';file=$exe},@{name='copy';file=$copy})) {
+        $out=Join-Path $reportDir ("dpi-"+$target.name+".manifest.xml")
+        $logFile=Join-Path $reportDir ("dpi-"+$target.name+"-mt.txt")
+        # Use Start-Process with separately quoted arguments so a space in the
+        # application path does not truncate the resource path.
+        $mtError=$logFile+'.stderr'
+        $run=Start-Process -FilePath $mt -ArgumentList @('-nologo',('-inputresource:"'+$target.file+'";#1'),('-out:"'+$out+'"')) -RedirectStandardOutput $logFile -RedirectStandardError $mtError -Wait -PassThru
+        $entry=[ordered]@{exit=$run.ExitCode;manifestExtracted=$false}
+        if ($run.ExitCode -eq 0 -and (Test-Path -LiteralPath $out)) {
+          [xml]$embedded=Get-Content -LiteralPath $out -Raw
+          $entry.manifestExtracted=$true
+          $entry.dpiAware=@($embedded.SelectNodes("//*[local-name()='dpiAware']") | ForEach-Object {$_.InnerText})
+          $entry.dpiAwareness=@($embedded.SelectNodes("//*[local-name()='dpiAwareness']") | ForEach-Object {$_.InnerText})
+        }
+        $report["dpiManifest_"+$target.name]=$entry
+        Write-Output ("DPI embedded manifest "+$target.name+": "+($entry | ConvertTo-Json -Compress -Depth 4))
+      }
+    } catch {
+      $report.dpiManifestError=$_.Exception.Message
+    }
     Save-Report
     $deadline=(Get-Date).AddMinutes(4)
     $policyPath=$png+'.store.json'
