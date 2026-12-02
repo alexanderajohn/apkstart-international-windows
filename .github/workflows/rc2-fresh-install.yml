@@ -1,0 +1,74 @@
+name: RC2 clean Windows Setup and real APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/rc2-first-run-i18n]
+    paths:
+      - '.github/workflows/rc2-fresh-install.yml'
+      - 'src/core/provision.js'
+      - 'src/core/sdk-archive.js'
+      - 'src/main.js'
+      - 'scripts/asi/windows-shell-smoke.ps1'
+permissions:
+  contents: read
+concurrency:
+  group: rc2-fresh-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  fresh:
+    runs-on: windows-2025
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build candidate Setup
+        shell: pwsh
+        run: |
+          npm exec --offline -- install-electron
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          npm run pack
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          npm run pack:setup
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - name: Verify Fossify Calculator fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $dir=New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'guest-fixtures')
+          $apk=Join-Path $dir.FullName 'calculator.apk'
+          Invoke-WebRequest -Uri 'https://github.com/FossifyOrg/Calculator/releases/download/1.4.0/calculator-10-foss-release.apk' -OutFile $apk
+          if ((Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant() -cne '7c5443c22d6d62c67dfe80df33ea9161ff0fa440f92590bcb45d7008b57613ed') {throw 'Unexpected fixture digest'}
+          $signer=Get-ChildItem "$env:ANDROID_HOME/build-tools" -Recurse -Filter apksigner.jar | Select-Object -First 1
+          if (!$signer) {throw 'Runner APK signature verifier is missing'}
+          java -jar $signer.FullName verify --verbose --print-certs $apk
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - name: Install the actual RC2 Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {throw 'Requires a disposable hosted runner'}
+          $setup=@(Get-ChildItem 'dist/release/*-Setup.exe')
+          if ($setup.Count -ne 1) {throw 'Expected exactly one Setup'}
+          $target=Join-Path $env:RUNNER_TEMP 'asi-rc2-installed'
+          $process=Start-Process -FilePath $setup[0].FullName -ArgumentList @('/S',"/D=$target") -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or !(Test-Path (Join-Path $target 'ApkStart International.exe'))) {throw 'Setup install failed'}
+          "ASI_INSTALLED_EXE=$(Join-Path $target 'ApkStart International.exe')" >> $env:GITHUB_ENV
+      - name: Download Android SDK in ApkStart and open real APK through Windows
+        shell: powershell
+        env:
+          ASI_RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          ./scripts/asi/windows-shell-smoke.ps1 -Executable $env:ASI_INSTALLED_EXE -InstallLiveApk -UseInstalledRegistration -FreshRuntime -Fixture calculator
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc2-fresh-setup-real-apk-evidence
+          path: ${{ runner.temp }}/desktop-evidence.json
+          if-no-files-found: warn
+          retention-days: 14

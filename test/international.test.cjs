@@ -411,3 +411,10 @@ test('approved APK installation waits for shared SDK preparation before staging'
  assert.ok(install.indexOf('await (deploymentTask') < install.indexOf('await withApprovedCopy'));
  assert.match(install,/error\.needsSetup = 'provision'/);
 });
+
+test('ADB setup invalidates cached missing probe after archive extraction',()=>{
+ const source=fs.readFileSync(path.join(root,'src/core/provision.js'),'utf8');
+ const section=source.slice(source.indexOf('async installAdb('),source.indexOf('async resolveRuntimePack('));
+ assert.match(section,/this\._adbCache = null;\s*const v = await this\.adbVersion\(\)/);
+ assert.match(source,/this\._adbCache\?\.value\?\.ok/);
+});

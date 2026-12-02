@@ -363,7 +363,7 @@ class Provisioner {
 
   async adbVersion() {
     // 30s 缓存，避免状态轮询频繁拉起外部进程
-    if (this._adbCache && Date.now() - this._adbCache.at < 30000) return this._adbCache.value;
+    if (this._adbCache?.value?.ok && Date.now() - this._adbCache.at < 30000 && fs.existsSync(this._adbCache.value.path)) return this._adbCache.value;
     const { adbExe, adbDir } = this.paths();
     const candidates = [adbExe, path.join(this.appRoot, 'tools', 'platform-tools', 'adb.exe')];
     for (const c of candidates) {
@@ -507,6 +507,8 @@ class Provisioner {
     onProgress({ stage: 'extract', message: '解压 adb…', percent: 92 });
     await this.extractZip(zipPath, p.root);
 
+    // The first preflight may have cached a missing ADB before installation.
+    this._adbCache = null;
     const v = await this.adbVersion();
     if (!v.ok) throw new Error('adb 解压后无法运行，请检查是否被杀毒软件拦截');
 

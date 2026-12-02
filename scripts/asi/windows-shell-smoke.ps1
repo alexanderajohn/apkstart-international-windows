@@ -1,9 +1,9 @@
 ﻿# Exercise the packaged application's normal Windows shell entry points.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable, [switch]$InstallLiveApk,[switch]$UseInstalledRegistration,
+param([Parameter(Mandatory)][string]$Executable, [switch]$InstallLiveApk,[switch]$UseInstalledRegistration,[switch]$FreshRuntime,
       [ValidateSet('api','calculator')][string]$Fixture='api')
 $ErrorActionPreference = 'Stop'
-if ($InstallLiveApk -and $UseInstalledRegistration) {throw 'Installed registration mode is approval-only'}
+if ($FreshRuntime -and (!$InstallLiveApk -or !$UseInstalledRegistration)) {throw 'Fresh runtime validation requires a signed APK and the installed Setup handler'}
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:ASI_RUNNER_KIND -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Requires a disposable hosted Windows runner'
 }
@@ -210,6 +210,9 @@ function Save-DesktopPhase([string]$Name) {
 try {
     Register-App
     if ($InstallLiveApk) {
+        $env:ASI_DESKTOP_RUNTIME_DIR = if ($FreshRuntime) { Join-Path $root 'fresh-sdk' } else { $env:ANDROID_HOME }
+        if ($FreshRuntime -and (Test-Path -LiteralPath $env:ASI_DESKTOP_RUNTIME_DIR)) {throw 'Fresh SDK path is not empty'}
+        $report.freshRuntime = [bool]$FreshRuntime
         $env:ASI_SHORTCUT_DIR = Join-Path $root 'shortcuts'
         New-Item -ItemType Directory -Path $env:ASI_SHORTCUT_DIR | Out-Null
         $uiText = if ($Fixture -eq 'calculator') {
@@ -223,7 +226,7 @@ const store = require('./src/core/store');
 const id = store.profiles.create('Desktop CI').id;
 store.profiles.activate(id);
 store.ensureDirs();
-store.saveSettings({runtime:{dir:process.env.ANDROID_HOME}, uiLocale:process.env.ASI_DESKTOP_LANGUAGE, engine:{prewarm:false},
+store.saveSettings({runtime:{dir:process.env.ASI_DESKTOP_RUNTIME_DIR}, uiLocale:process.env.ASI_DESKTOP_LANGUAGE, engine:{prewarm:false},
                     shortcutDir:process.env.ASI_SHORTCUT_DIR, createShortcutOnInstall:true, createStartMenuShortcut:false});
 console.log(id);
 '@ | node
@@ -243,7 +246,7 @@ console.log(id);
         Open-Apk ($inputApk.title + ' from Explorer.apk') $src $pkg $profileId $uiText.install $uiText.profile $uiText.package
         Save-DesktopPhase 'Approved package, SHA-256 and Profile in native Windows dialog'
         $log = Join-Path $env:APPDATA 'apkstart-international/logs/app.log'
-        $deadline = [datetime]::UtcNow.AddMinutes(18)
+        $deadline = [datetime]::UtcNow.AddMinutes($(if ($FreshRuntime) { 65 } else { 18 }))
         do {
             Start-Sleep -Seconds 3
             if (Test-Path -LiteralPath $log) {
@@ -258,10 +261,28 @@ console.log(id);
         $owner = Get-Content -Raw (Join-Path $env:APPDATA "apkstart-international/profiles/$profileId/runtime-owner.json") | ConvertFrom-Json
         if ($owner.profileId -ne $profileId -or $owner.serial -notmatch '^emulator-\d+$') {throw 'Unknown emulator owner'}
         $env:ANDROID_ADB_SERVER_PORT = '5044'
-        $adb = Join-Path $env:ANDROID_HOME 'platform-tools/adb.exe'
+        $adb = Join-Path $env:ASI_DESKTOP_RUNTIME_DIR 'platform-tools/adb.exe'
         $installed = & $adb -s $owner.serial shell pm path $pkg
         if ($LASTEXITCODE -ne 0 -or $installed -notmatch 'package:/.*base.apk') {throw 'Installed package file not found'}
         Save-DesktopPhase 'Verified installed package and Profile-qualified shortcut target'
+        if ($FreshRuntime) {
+            foreach ($component in @('adb','emulator','system-image')) {
+                if (!(Select-String -LiteralPath $log -SimpleMatch ('Runtime setup stage: '+$component) -Quiet)) {throw "No acquisition evidence for $component"}
+            }
+            foreach ($file in @('platform-tools/adb.exe','emulator/emulator.exe','system-images/android-34/google_apis_playstore/x86_64/system.img')) {
+                if (!(Test-Path -LiteralPath (Join-Path $env:ASI_DESKTOP_RUNTIME_DIR $file) -PathType Leaf)) {throw "Fresh SDK missing $file"}
+            }
+            Save-DesktopPhase 'Acquired fresh Android SDK components through application provisioning'
+            $deadline = [datetime]::UtcNow.AddMinutes(5)
+            do {
+                Start-Sleep -Seconds 2
+                $autoOpened = Select-String -LiteralPath $log -SimpleMatch "launch ok $pkg embed=true" -Quiet
+            } until ($autoOpened -or [datetime]::UtcNow -gt $deadline)
+            if (!$autoOpened) {throw 'Approved APK did not open automatically before clicking the shortcut'}
+            $foreground = & $adb -s $owner.serial shell dumpsys activity activities | Select-String ('topResumedActivity.*' + [regex]::Escape($pkg) + '/')
+            if ($LASTEXITCODE -ne 0 -or !$foreground) {throw 'Automatically opened APK did not reach foreground'}
+            Save-DesktopPhase 'Verified automatic launch after approved installation, before opening any shortcut'
+        }
         $label = node -e "const a=require('./src/core/store').getApp(process.argv[1]); if(!a)process.exit(1); console.log(a.label || a.package)" $pkg
         if ($LASTEXITCODE -ne 0 -or !($label -is [string]) -or !$label.Trim()) {throw 'Missing desktop app label in this Profile'}
         $logBefore = @(Get-Content -LiteralPath $log -Encoding UTF8).Count
