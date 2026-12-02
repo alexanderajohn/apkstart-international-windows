@@ -12,6 +12,8 @@ on:
       - 'test/sdk-archive-download.test.cjs'
       - 'src/**'
       - 'scripts/asi/store-install-smoke.ps1'
+      - 'scripts/asi/store-qa-gate.cjs'
+      - 'test/store-qa-gate.test.cjs'
       - '.github/workflows/store-msix-preview.yml'
   workflow_dispatch:
 permissions:
@@ -35,7 +37,7 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
       - name: Verify Store identity and payload exclusion tests
-        run: node --test test/store-msix-preview.test.cjs test/store-edition.test.cjs test/store-release-gate.test.cjs test/sdk-archive-download.test.cjs
+        run: node --test test/store-msix-preview.test.cjs test/store-edition.test.cjs test/store-release-gate.test.cjs test/sdk-archive-download.test.cjs test/store-qa-gate.test.cjs
       - name: Check JavaScript syntax
         run: node --check src/main.js
       - name: Existing regression suite
@@ -65,14 +67,21 @@ jobs:
           "$((Get-FileHash -LiteralPath $p[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($p[0].Name)" | Set-Content -Encoding ascii "$out/SHA256SUMS.txt"
           "Packaging candidate only. Test signing/install evidence is separate; no public signing, Android runtime validation or certification. Revision: $env:GITHUB_SHA" | Set-Content -Encoding utf8 "$out/DO-NOT-SUBMIT.txt"
           'Store MSIX structure and extracted payload verified; do not submit or distribute as a certified release.' >> $env:GITHUB_STEP_SUMMARY
-      - name: Install, activate, verify Store policy, test profiles and uninstall actual MSIX
+      - name: Verify actual MSIX lifecycle and collect unmodified local WACK report
         shell: powershell
         env:
           ASI_RUNNER_KIND: ${{ runner.environment }}
         run: |
           $p = @(Get-ChildItem -LiteralPath 'dist/store-preview' -Filter '*.msix' -File)
           if ($p.Count -ne 1) { throw 'Expected one MSIX' }
-          ./scripts/asi/store-install-smoke.ps1 -Package $p[0].FullName -RunWack
+          ./scripts/asi/store-install-smoke.ps1 -Package $p[0].FullName -RunWack -SeparateWackGate
+      - name: Strict preview gate (native evidence and original WACK result)
+        shell: pwsh
+        run: |
+          $p = @(Get-ChildItem -LiteralPath 'dist/store-preview' -Filter '*.msix' -File)
+          if ($p.Count -ne 1) { throw 'Expected one MSIX' }
+          node scripts/asi/store-qa-gate.cjs (Join-Path $env:RUNNER_TEMP 'store-install-evidence') $p[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: failure()
         with:

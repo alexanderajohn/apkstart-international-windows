@@ -1,6 +1,7 @@
 # Only run on a fresh disposable GitHub-hosted Windows runner.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Package,[switch]$RunWack)
+param([Parameter(Mandatory)][string]$Package,[switch]$RunWack,[switch]$SeparateWackGate)
+if ($SeparateWackGate -and !$RunWack) {throw 'Separate gate requires an actual WACK run'}
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:ASI_RUNNER_KIND -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Disposable hosted Windows runner required' }
 $identity=Get-Content -Raw build/store-identity.json | ConvertFrom-Json
@@ -28,6 +29,11 @@ Copy-Item -LiteralPath $original -Destination $signed
 $cert=$null
 $installed=$null
 $exe=$null
+$wackBlock=$null
+$report.wackFullPass=$false
+$report.functionalSuccess=$false
+$report.publicationReady=$false
+$report.wackRequested=[bool]$RunWack
 try {
     $sdkRoot=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Windows Kits\10\bin'
     $sdk=Get-ChildItem -LiteralPath $sdkRoot -Directory | Where-Object {$_.Name -match '^\d+\.\d+\.\d+\.\d+$'} | Sort-Object {[version]$_.Name} -Descending | ForEach-Object { Join-Path $_.FullName 'x64\signtool.exe' } | Where-Object {Test-Path -LiteralPath $_} | Select-Object -First 1
@@ -238,7 +244,7 @@ public static class AsiDpiEvidence {
       if (!(Test-Path -LiteralPath $file) -or (Get-Item -LiteralPath $file).Length -lt 1024) {throw "Missing screenshot: $name"}
     }
     $policy=Get-Content -Raw -LiteralPath $policyPath | ConvertFrom-Json
-    if (!$policy.packaged -or !$policy.blocked -or !$policy.update -or !$policy.assoc -or !$policy.driver -or !$policy.uninstall -or $policy.dataDir -cne (Join-Path $localState 'data')) {throw 'Installed app policy/data path check failed'}
+    if (!$policy.licenseBlocked -or !$policy.packaged -or !$policy.blocked -or !$policy.update -or !$policy.assoc -or !$policy.driver -or !$policy.uninstall -or $policy.dataDir -cne (Join-Path $localState 'data')) {throw 'Installed app policy/data path check failed'}
     if (!$standaloneWasPresent -and (Test-Path -LiteralPath $standalone)) {throw 'Store app wrote standalone data'}
     $report.policyVerified=$true
     $report.policy=$policy
@@ -272,6 +278,7 @@ public static class AsiDpiEvidence {
     Copy-Item -LiteralPath $log -Destination $reportDir -Force
     if (Select-String -LiteralPath $log -SimpleMatch 'Packaged smoke failed:' -Quiet) {throw 'Restart reported a smoke failure'}
     if ($RunWack) {
+      try {
       $kit=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Windows Kits\10\App Certification Kit\appcert.exe'
       $report.wack='BLOCKED'
       Save-Report
@@ -291,6 +298,7 @@ public static class AsiDpiEvidence {
       $report.wackExitCode=$proc.ExitCode
       if (!(Test-Path -LiteralPath $xmlPath)) {throw "WACK did not produce its requested XML report; exit $($proc.ExitCode)"}
       [xml]$result=Get-Content -LiteralPath $xmlPath -Raw
+      $report.wackXmlSha256=(Get-FileHash -LiteralPath $xmlPath -Algorithm SHA256).Hash
       $rootNode=$result.DocumentElement
       $overall=$rootNode.GetAttribute('OVERALL_RESULT')
       $partial=$rootNode.GetAttribute('PARTIAL_RUN')
@@ -330,6 +338,13 @@ public static class AsiDpiEvidence {
       if (!$report.wackFullPass) {
         $wackBlock="WACK not a full pass: result=$overall partial=$partial exit=$($proc.ExitCode)"
       } else {Write-Output 'WACK_FULL_REPORT_PASS_REVIEW_WARNINGS'}
+      } catch {
+        $report.wackToolError=$_.Exception.Message
+        $report.wackFullPass=$false
+        $wackBlock="WACK could not complete: $($report.wackToolError)"
+        Save-Report
+        Write-Output "WACK TOOL ERROR: $($report.wackToolError)"
+      }
     }
     Remove-AppxPackage -Package $installed.PackageFullName -ErrorAction Stop
     if (Get-AppxPackage -Name $identity.name) {throw 'Package remained registered after uninstall'}
@@ -337,10 +352,6 @@ public static class AsiDpiEvidence {
     if ((Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash -cne $originalHash) {throw 'Unsigned submission bytes changed during testing'}
     $report.installLifecyclePassed=$true
     Save-Report
-    if ($wackBlock) {throw $wackBlock}
-    $report.success=$true
-    Save-Report
-    Write-Output 'MSIX_INSTALL_ACTIVATE_POLICY_PROFILE_BACKUP_RESTART_UNINSTALL_OK'
 } catch {
     $report.error=$_.Exception.Message
     $log=Join-Path $localState 'data\logs\app.log'
@@ -356,3 +367,27 @@ public static class AsiDpiEvidence {
     }
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
+
+# An exception from the main try/catch does not reach this code. Do not report
+# functional success until package, test certificate, and private temp files
+# have actually been removed. WACK evidence remains separate and unmodified.
+if (!$report.installLifecyclePassed -or !$report.uninstalled) {throw 'Lifecycle evidence incomplete'}
+if (Get-AppxPackage -Name $identity.name) {throw 'Package remains registered after cleanup'}
+if (Test-Path -LiteralPath $root) {throw 'Temporary test package directory remains'}
+if ($cert -and ((Test-Path -LiteralPath "Cert:\LocalMachine\TrustedPeople\$($cert.Thumbprint)") -or (Test-Path -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)"))) {throw 'Temporary test signing certificate remains'}
+$report.cleanupVerified=$true
+$report.functionalSuccess=$true
+$report.success=(!$RunWack -or $report.wackFullPass)
+Save-Report
+Write-Output 'MSIX_INSTALL_ACTIVATE_POLICY_PROFILE_BACKUP_RESTART_UNINSTALL_OK'
+if ($wackBlock) {
+    $report.wackGateBlocked=$true
+    $report.wackGateReason=$wackBlock
+    Save-Report
+    if (!$SeparateWackGate) {throw $wackBlock}
+    Write-Output "WACK_GATE_PENDING: $wackBlock"
+}
+# SeparateWackGate is only for the workflow which immediately performs an
+# independent strict gate from this JSON, raw WACK.xml and exact MSIX hash.
+# It never marks the combined test or publication readiness as successful.
+exit 0
