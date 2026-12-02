@@ -425,13 +425,23 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          $package=Join-Path $env:RUNNER_TEMP 'rc2-gate-package'
-          $setup=@(Get-ChildItem -LiteralPath $package -Filter '*-Setup.exe' -File)
-          if ($setup.Count -ne 1) {throw 'Expected exactly one CI-tested Setup'}
-          $record=Get-Content -Raw (Join-Path $package 'candidate-files.json') | ConvertFrom-Json
+          $download=Join-Path $env:RUNNER_TEMP 'rc2-gate-package'
+          # Multi-path upload retains paths relative to the common ancestor.
+          $setup=@(Get-ChildItem -LiteralPath $download -Filter '*-Setup.exe' -File -Recurse)
+          $sums=@(Get-ChildItem -LiteralPath $download -Filter 'SHA256SUMS' -File -Recurse)
+          $inventory=@(Get-ChildItem -LiteralPath $download -Filter 'candidate-files.json' -File -Recurse)
+          $sbom=@(Get-ChildItem -LiteralPath $download -Filter 'sbom.cdx.json' -File -Recurse)
+          if ($setup.Count -ne 1 -or $sums.Count -ne 1 -or $inventory.Count -ne 1 -or $sbom.Count -ne 1) {throw 'Expected one CI-tested Setup and its three manifests'}
+          $record=Get-Content -Raw -LiteralPath $inventory[0].FullName | ConvertFrom-Json
           if ($record.revision -cne $env:GITHUB_SHA) {throw 'Candidate revision differs from this run'}
           $hash=(Get-FileHash -LiteralPath $setup[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ((Get-Content -Raw (Join-Path $package 'SHA256SUMS')).Trim() -cne "$hash  $($setup[0].Name)") {throw 'Setup checksum mismatch'}
+          if ((Get-Content -Raw -LiteralPath $sums[0].FullName).Trim() -cne "$hash  $($setup[0].Name)") {throw 'Setup checksum mismatch'}
+          $package=Join-Path $env:RUNNER_TEMP 'rc2-verified-candidate'
+          New-Item -ItemType Directory -Path $package | Out-Null
+          foreach ($file in @($setup[0],$sums[0],$inventory[0],$sbom[0])) {
+            Copy-Item -LiteralPath $file.FullName -Destination $package
+          }
+          if ((Get-FileHash -LiteralPath (Join-Path $package $setup[0].Name) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hash) {throw 'Staged Setup checksum mismatch'}
           "ASI_GATE_PACKAGE=$package" >> $env:GITHUB_ENV
           "ASI_GATE_SETUP_HASH=$hash" >> $env:GITHUB_ENV
       - name: Verify Fossify Calculator fixture
@@ -480,7 +490,7 @@ jobs:
         if: success()
         with:
           name: ApkStart-International-RC2-verified-Setup
-          path: ${{ runner.temp }}/rc2-gate-package/
+          path: ${{ runner.temp }}/rc2-verified-candidate/
           retention-days: 14
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
