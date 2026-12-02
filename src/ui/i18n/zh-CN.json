@@ -380,5 +380,14 @@
   "已取消": "已取消",
   "未能开启": "未能开启",
   "请重试": "请重试",
-  "暂不支持自动修复": "暂不支持自动修复"
+  "暂不支持自动修复": "暂不支持自动修复",
+  "APK 已关联": "APK 已关联",
+  "选择 Windows 默认应用": "选择 Windows 默认应用",
+  "注册 APK 打开方式": "注册 APK 打开方式",
+  "请选择 Windows 默认应用": "请选择 Windows 默认应用",
+  "现在双击 APK 会直接安装到 ApkStart": "现在双击 APK 会直接安装到 ApkStart",
+  "在 Windows 默认应用中搜索 .apk，选择 ApkStart International。": "在 Windows 默认应用中搜索 .apk，选择 ApkStart International。",
+  "APK 注册失败": "APK 注册失败",
+  "请在资源管理器中使用打开方式选择 ApkStart International。": "请在资源管理器中使用打开方式选择 ApkStart International。",
+  "在 Windows 默认应用中选择 ApkStart 后，即可在资源管理器双击 APK。不会覆盖其他应用的默认设置。": "在 Windows 默认应用中选择 ApkStart 后，即可在资源管理器双击 APK。不会覆盖其他应用的默认设置。"
 }

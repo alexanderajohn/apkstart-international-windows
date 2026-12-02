@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, feature/international-foundation]
+    branches: [main, feature/international-foundation, fix/rc2-first-run-i18n]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -82,7 +82,7 @@ jobs:
 
   preview:
     name: Build Windows developer preview (no Android runtime)
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/international-foundation'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/international-foundation' || github.ref == 'refs/heads/fix/rc2-first-run-i18n'
     needs: test
     outputs:
       provenance_artifact_id: ${{ steps.provenance_upload.outputs.artifact-id }}
@@ -151,7 +151,7 @@ jobs:
           $shot = Join-Path $env:RUNNER_TEMP 'asi-preview-smoke.png'
           $env:ASI_SMARTCHECK_FIXTURE = Join-Path $env:RUNNER_TEMP 'asi-smartcheck-synthetic.apk'
           node -e "const fs=require('fs'); const { buildApkBytes }=require('./test/lib/make-apk'); fs.writeFileSync(process.env.ASI_SMARTCHECK_FIXTURE,buildApkBytes({permissions:['android.permission.CAMERA','android.permission.INTERNET']}));"
-          $p = Start-Process -FilePath $exe -ArgumentList @('--smoke', $shot, '--smartcheck', '--auto-repair', '--smart-performance', '--profiles', '--backup') -PassThru
+          $p = Start-Process -FilePath $exe -ArgumentList @('--smoke', $shot, '--smartcheck', '--auto-repair', '--smart-performance', '--profiles', '--backup', '--first-run-i18n') -PassThru
           if (-not $p.WaitForExit(130000)) {
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
             throw 'UI smoke timed out (Windows CI may not provide a desktop session)'
@@ -162,6 +162,7 @@ jobs:
           }
           if (!(Test-Path $shot)) { throw 'No UI smoke screenshot was saved' }
           Copy-Item $shot (Join-Path $PWD 'asi-preview-smoke.png') -Force
+          Copy-Item ($shot+'.first-run.json') (Join-Path $PWD 'asi-first-run-i18n.json') -Force
           $arShot = $shot -replace '\.png$', '-auto-repair.png'
           if (!(Test-Path $arShot)) { throw 'Auto-Repair screenshot was not saved' }
           Copy-Item $arShot (Join-Path $PWD 'asi-auto-repair-smoke.png') -Force
@@ -285,6 +286,7 @@ jobs:
           name: ApkStart-International-smoke-screenshot
           path: |
             asi-preview-smoke.png
+            asi-first-run-i18n.json
             asi-auto-repair-smoke.png
             asi-smart-performance-smoke.png
             asi-profiles-smoke.png

@@ -380,5 +380,14 @@
   "已取消": "Đã hủy",
   "未能开启": "Không bật được",
   "请重试": "Thử lại",
-  "暂不支持自动修复": "Chưa hỗ trợ sửa tự động"
+  "暂不支持自动修复": "Chưa hỗ trợ sửa tự động",
+  "APK 已关联": "Đã chọn trình mở APK",
+  "选择 Windows 默认应用": "Chọn ứng dụng mặc định Windows",
+  "注册 APK 打开方式": "Đăng ký trình mở APK",
+  "请选择 Windows 默认应用": "Hãy chọn ứng dụng mặc định Windows",
+  "现在双击 APK 会直接安装到 ApkStart": "Nhấp đúp APK để mở hộp thoại xác nhận cài đặt.",
+  "在 Windows 默认应用中搜索 .apk，选择 ApkStart International。": "Trong Default apps của Windows, tìm .apk rồi chọn ApkStart International.",
+  "APK 注册失败": "Không đăng ký được trình mở APK",
+  "请在资源管理器中使用打开方式选择 ApkStart International。": "Dùng Open with trong File Explorer để chọn ApkStart International.",
+  "在 Windows 默认应用中选择 ApkStart 后，即可在资源管理器双击 APK。不会覆盖其他应用的默认设置。": "Chọn ApkStart trong Default apps của Windows để mở APK từ File Explorer. Không ghi đè ứng dụng mặc định khác."
 }

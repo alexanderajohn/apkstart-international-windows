@@ -1,7 +1,7 @@
 {
   "name": "apkstart-international",
   "productName": "ApkStart International",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "description": "Independent international fork of ApkStart: run Android apps in desktop-style windows, with English and Vietnamese localization.",
   "main": "src/main.js",
   "author": "ApkStart International contributors (based on RoutineMiku/ApkStart)",

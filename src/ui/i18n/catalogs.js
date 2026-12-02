@@ -381,7 +381,16 @@ window.ASI_CATALOGS = {
     "已取消": "Canceled",
     "未能开启": "Could not enable",
     "请重试": "Try again",
-    "暂不支持自动修复": "Automatic repair unavailable"
+    "暂不支持自动修复": "Automatic repair unavailable",
+    "APK 已关联": "APK handler selected",
+    "选择 Windows 默认应用": "Choose Windows default app",
+    "注册 APK 打开方式": "Register APK handler",
+    "请选择 Windows 默认应用": "Choose the Windows default app",
+    "现在双击 APK 会直接安装到 ApkStart": "Double-click an APK to open the installation confirmation.",
+    "在 Windows 默认应用中搜索 .apk，选择 ApkStart International。": "In Windows Default apps, search for .apk and choose ApkStart International.",
+    "APK 注册失败": "APK registration failed",
+    "请在资源管理器中使用打开方式选择 ApkStart International。": "Use Open with in File Explorer to select ApkStart International.",
+    "在 Windows 默认应用中选择 ApkStart 后，即可在资源管理器双击 APK。不会覆盖其他应用的默认设置。": "Choose ApkStart in Windows Default apps to open APKs from File Explorer. Other default choices are not overwritten."
   },
   "vi": {
     "设置": "Cài đặt",
@@ -765,7 +774,16 @@ window.ASI_CATALOGS = {
     "已取消": "Đã hủy",
     "未能开启": "Không bật được",
     "请重试": "Thử lại",
-    "暂不支持自动修复": "Chưa hỗ trợ sửa tự động"
+    "暂不支持自动修复": "Chưa hỗ trợ sửa tự động",
+    "APK 已关联": "Đã chọn trình mở APK",
+    "选择 Windows 默认应用": "Chọn ứng dụng mặc định Windows",
+    "注册 APK 打开方式": "Đăng ký trình mở APK",
+    "请选择 Windows 默认应用": "Hãy chọn ứng dụng mặc định Windows",
+    "现在双击 APK 会直接安装到 ApkStart": "Nhấp đúp APK để mở hộp thoại xác nhận cài đặt.",
+    "在 Windows 默认应用中搜索 .apk，选择 ApkStart International。": "Trong Default apps của Windows, tìm .apk rồi chọn ApkStart International.",
+    "APK 注册失败": "Không đăng ký được trình mở APK",
+    "请在资源管理器中使用打开方式选择 ApkStart International。": "Dùng Open with trong File Explorer để chọn ApkStart International.",
+    "在 Windows 默认应用中选择 ApkStart 后，即可在资源管理器双击 APK。不会覆盖其他应用的默认设置。": "Chọn ApkStart trong Default apps của Windows để mở APK từ File Explorer. Không ghi đè ứng dụng mặc định khác."
   },
   "zh-CN": {
     "设置": "设置",
@@ -1149,6 +1167,15 @@ window.ASI_CATALOGS = {
     "已取消": "已取消",
     "未能开启": "未能开启",
     "请重试": "请重试",
-    "暂不支持自动修复": "暂不支持自动修复"
+    "暂不支持自动修复": "暂不支持自动修复",
+    "APK 已关联": "APK 已关联",
+    "选择 Windows 默认应用": "选择 Windows 默认应用",
+    "注册 APK 打开方式": "注册 APK 打开方式",
+    "请选择 Windows 默认应用": "请选择 Windows 默认应用",
+    "现在双击 APK 会直接安装到 ApkStart": "现在双击 APK 会直接安装到 ApkStart",
+    "在 Windows 默认应用中搜索 .apk，选择 ApkStart International。": "在 Windows 默认应用中搜索 .apk，选择 ApkStart International。",
+    "APK 注册失败": "APK 注册失败",
+    "请在资源管理器中使用打开方式选择 ApkStart International。": "请在资源管理器中使用打开方式选择 ApkStart International。",
+    "在 Windows 默认应用中选择 ApkStart 后，即可在资源管理器双击 APK。不会覆盖其他应用的默认设置。": "在 Windows 默认应用中选择 ApkStart 后，即可在资源管理器双击 APK。不会覆盖其他应用的默认设置。"
   }
 };

@@ -2883,15 +2883,9 @@ function registerIpc() {
   });
 
   ipcMain.handle('assoc:status', () => {
-    // 冒烟/无 shell 环境：不探测注册表（reg.exe 可能被策略拦截）
-    if (NO_SHELL_PROBE) return { registered: false, skipped: true };
-    const { execFileSync } = require('child_process');
-    try {
-      const out = execFileSync('reg', ['query', 'HKCU\\Software\\Classes\\.apk', '/ve'], { windowsHide: true, encoding: 'utf8' });
-      return { registered: out.includes(assoc.PROGID) };
-    } catch (_) {
-      return { registered: false };
-    }
+    if (NO_SHELL_PROBE) return {registered:false,available:false,skipped:true};
+    const l=launcherInfo();
+    return assoc.associationStatus(l.target,l.args);
   });
 
   ipcMain.handle('assoc:register', () => {
@@ -2906,10 +2900,12 @@ function registerIpc() {
         if (ico) fs.writeFileSync(icoPath, ico);
       }
     }
-    return assoc.registerAssociation(l.target, icoPath, l.args);
+    const result=assoc.registerAssociation(l.target,icoPath,l.args);
+    if(result.ok&&!result.registered) shell.openExternal('ms-settings:defaultapps').catch(()=>{});
+    return result;
   });
 
-  ipcMain.handle('assoc:unregister', () => assoc.unregisterAssociation());
+  ipcMain.handle('assoc:unregister', () => {const l=launcherInfo();return assoc.unregisterAssociation(l.target,l.args);});
 
   ipcMain.handle('share:sync', async () => sharer.sync({ onLog: (m) => send('runtime:log', m) }));
   ipcMain.handle('share:open', async () => {
@@ -2932,7 +2928,7 @@ function registerIpc() {
    */
   ipcMain.handle('app:removeSelf', async () => {
     try {
-      try { await assoc.unregisterAssociation(); } catch (_) { /* 取消关联失败不影响卸载 */ }
+      try { const l=launcherInfo();await assoc.unregisterAssociation(l.target,l.args); } catch (_) { /* 取消关联失败不影响卸载 */ }
       const exeDir = path.dirname(process.execPath);
       // 和 updater.flavor 用同一套识别规则：electron-builder 生成的是
       // "Uninstall ApkStart International.exe"，旧代码只找 "uninstaller.exe"，
@@ -3572,6 +3568,35 @@ if (!gotLock) {
                 })()
               `);
               if (!passed) throw Error('Language switch smoke failed');
+            }
+            if (process.argv.includes('--first-run-i18n')) {
+              const evidence=await mainWindow.webContents.executeJavaScript(`(async()=>{
+                const picker=document.getElementById('asi-language');
+                const initial=picker.value;
+                const actual=await window.apkstart.selfCheck();
+                const result=[];
+                try{
+                  document.getElementById('btnSettings').click();
+                  for(let i=0;i<50&&!document.getElementById('settingsMask').classList.contains('on');i++)await new Promise(r=>setTimeout(r,100));
+                  if(!document.getElementById('settingsMask').classList.contains('on'))throw Error('Settings did not open');
+                  if(actual.accel?.reason==='emulator-missing'&&actual.issues.some(i=>i.code==='accel'))throw Error('False acceleration diagnosis');
+                  const fixture={env:{adb:{ok:false},emulator:{ok:false},sysimg:{ok:false},accel:{ok:false,reason:'emulator-missing'}},needsSetup:'emulator'};
+                  const review={issues:[{code:'accel-pending',severity:'warn',title:'尚未检查硬件加速',hint:'请先安装 Android Emulator，再检查 Windows Hypervisor Platform。',fix:null}]};
+                  for(const code of ['vi','en','zh-CN']){
+                    window.ASI_I18N.setLanguage(code);
+                    renderSetup(fixture);
+                    renderEnvCheck(review);
+                    await new Promise(r=>requestAnimationFrame(r));
+                    const values=['envCheck','setupStateText','setupSteps','setupNote','btnDeployAll'].map(id=>document.getElementById(id).textContent.trim());
+                    if(code!=='zh-CN'&&values.some(v=>/[\\u3400-\\u9fff]/.test(v)))throw Error('Untranslated first-run UI '+code+' '+values.join(' | '));
+                    if(code==='zh-CN'&&!values[0].includes('环境自检'))throw Error('Chinese locale lost');
+                    result.push({code,values});
+                  }
+                  return result;
+                }finally{window.ASI_I18N.setLanguage(initial);document.getElementById('btnCloseSettings')?.click();}
+              })()`);
+              fs.writeFileSync(out+'.first-run.json',JSON.stringify(evidence,null,2));
+              console.log('[smoke] FIRST_RUN_I18N_EN_VI_ZH_OK');
             }
             if (process.argv.includes('--setup')) {
               // 运行时面板已并入设置：--setup 与 --settings 等价，直接打开设置截图

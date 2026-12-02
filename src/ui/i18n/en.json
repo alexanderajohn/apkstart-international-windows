@@ -380,5 +380,14 @@
   "已取消": "Canceled",
   "未能开启": "Could not enable",
   "请重试": "Try again",
-  "暂不支持自动修复": "Automatic repair unavailable"
+  "暂不支持自动修复": "Automatic repair unavailable",
+  "APK 已关联": "APK handler selected",
+  "选择 Windows 默认应用": "Choose Windows default app",
+  "注册 APK 打开方式": "Register APK handler",
+  "请选择 Windows 默认应用": "Choose the Windows default app",
+  "现在双击 APK 会直接安装到 ApkStart": "Double-click an APK to open the installation confirmation.",
+  "在 Windows 默认应用中搜索 .apk，选择 ApkStart International。": "In Windows Default apps, search for .apk and choose ApkStart International.",
+  "APK 注册失败": "APK registration failed",
+  "请在资源管理器中使用打开方式选择 ApkStart International。": "Use Open with in File Explorer to select ApkStart International.",
+  "在 Windows 默认应用中选择 ApkStart 后，即可在资源管理器双击 APK。不会覆盖其他应用的默认设置。": "Choose ApkStart in Windows Default apps to open APKs from File Explorer. Other default choices are not overwritten."
 }

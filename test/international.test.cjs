@@ -379,3 +379,17 @@ test('First-run environment labels and missing-component templates translate wit
   assert.equal(t(key,'zh-CN'),key);
  }
 });
+
+test('Setup offers an APK handler without changing Windows default choice',()=>{
+ const nsis=fs.readFileSync(path.join(root,'build/installer.nsh'),'utf8');
+ assert.ok(nsis.includes('OpenWithProgids'));assert.ok(nsis.includes('Software\\RegisteredApplications'));
+ const install=nsis.split('!macro customUnInstall')[0];
+ assert.doesNotMatch(install,/WriteRegStr HKCU "Software\\Classes\\\.apk" ""/i);
+ assert.doesNotMatch(nsis,/(?:WriteReg\w+|DeleteReg\w+) .*UserChoice/i);
+ const source=fs.readFileSync(path.join(root,'src/core/assoc.js'),'utf8');
+ assert.ok(source.includes('function associationStatus('));
+ assert.ok(source.includes("regValue(CHOICE_KEY,'ProgId')"));
+ assert.ok(source.includes("return {...status,ok:ok&&status.available"));
+ const main=fs.readFileSync(path.join(root,'src/main.js'),'utf8');
+ assert.ok(main.includes("shell.openExternal('ms-settings:defaultapps')"));
+});

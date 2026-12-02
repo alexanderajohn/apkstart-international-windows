@@ -50,10 +50,16 @@ foreach ($file in @('LICENSE', 'CREDITS.md', 'engine/README.md', 'src/ui/assets/
 }
 node scripts/asi/test-packaged-xz.cjs (Join-Path $target 'resources/app')
 if ($LASTEXITCODE -ne 0) { throw 'Installed decoder or bundled notices failed verification' }
+# Test the handler installed by Setup, not a separately injected handler.
+$env:ASI_RUNNER_KIND=$env:RUNNER_ENVIRONMENT
+& powershell.exe -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'windows-shell-smoke.ps1') -Executable (Join-Path $target 'ApkStart International.exe') -UseInstalledRegistration
+if ($LASTEXITCODE -ne 0) {throw 'Setup Explorer approval smoke failed'}
 $uninstaller = @(Get-ChildItem -LiteralPath $target -Filter 'Uninstall*.exe')
 if ($uninstaller.Count -ne 1) {throw 'Expected one uninstaller'}
 & (Join-Path $PSScriptRoot 'check-windows-icon.ps1') -Executable $uninstaller[0].FullName
 $exit = Start-Process -FilePath $uninstaller[0].FullName -ArgumentList @('/S',"_?=$target") -Wait -PassThru
 if ($exit.ExitCode -ne 0 -or (Test-Path (Join-Path $target 'resources/app/src/main.js'))) {throw 'Uninstall failed'}
+if (Test-Path -LiteralPath 'HKCU:\Software\Classes\ApkStartInternational.apk') {throw 'Setup APK registration remained after uninstall'}
+if (Get-ItemProperty -LiteralPath 'HKCU:\Software\RegisteredApplications' -Name 'ApkStart International' -ErrorAction SilentlyContinue) {throw 'Setup Default Apps registration remained after uninstall'}
 Test-Data
 Write-Output 'SETUP_PROFILE_PRESERVATION_OK'

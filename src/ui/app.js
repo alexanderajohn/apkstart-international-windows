@@ -988,6 +988,11 @@ async function refreshDataInfo() {
     + '游戏提示「存储空间不足」就把这里调大后点「立即扩容」；能就地扩容时不丢已装应用。';
 }
 
+function renderAssociation(status) {
+  const btn=$('btnAssoc');
+  btn.textContent=status.registered?'APK 已关联':status.available?'选择 Windows 默认应用':'注册 APK 打开方式';
+  btn.dataset.on=status.registered?'1':'0';
+}
 async function openSettings() {
   state.settings = await api.getSettings();
   fillSettings(state.settings);
@@ -1003,8 +1008,7 @@ async function openSettings() {
   if (curVerEl && info.version) curVerEl.textContent = `v${info.version}`;
   const assoc = await api.assocStatus();
   const btn = $('btnAssoc');
-  btn.textContent = assoc.registered ? '已关联 · 点击取消' : '未关联 · 点击开启';
-  btn.dataset.on = assoc.registered ? '1' : '0';
+  renderAssociation(assoc);
 
   api.doctorProfile().then((r) => {
     if (r && r.text) $('autoProfileText').textContent = r.text;
@@ -1749,18 +1753,20 @@ function bindSettings() {
   });
 
   $('btnAssoc').addEventListener('click', async () => {
-    const btn = $('btnAssoc');
-    if (btn.dataset.on === '1') {
-      await api.assocUnregister();
-      btn.textContent = '未关联 · 点击开启';
-      btn.dataset.on = '0';
-      toast({ title: '.apk 关联已取消' });
-    } else {
-      const r = await api.assocRegister();
-      btn.textContent = '已关联 · 点击取消';
-      btn.dataset.on = '1';
-      toast({ title: '.apk 关联已开启', body: r.ok ? '现在双击 APK 会直接安装到 ApkStart' : '', type: r.ok ? 'ok' : 'error' });
-    }
+    const btn=$('btnAssoc');
+    btn.disabled=true;
+    try {
+      const result=await api.assocRegister();
+      renderAssociation(result);
+      toast(result.ok
+        ? {title:result.registered?'APK 已关联':'请选择 Windows 默认应用',body:result.registered?'现在双击 APK 会直接安装到 ApkStart':'在 Windows 默认应用中搜索 .apk，选择 ApkStart International。',type:'info'}
+        : {title:'APK 注册失败',body:'请在资源管理器中使用打开方式选择 ApkStart International。',type:'error',sticky:true});
+    } catch (e) {
+      toast({title:'APK 注册失败',body:'请在资源管理器中使用打开方式选择 ApkStart International。',type:'error',sticky:true});
+    } finally {btn.disabled=false;}
+  });
+  window.addEventListener('focus',()=>{
+    if($('settingsMask').classList.contains('on'))api.assocStatus().then(renderAssociation).catch(()=>{});
   });
 }
 

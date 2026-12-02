@@ -11,6 +11,29 @@ const CLASSES = 'HKCU\\Software\\Classes';
 // 关联前的「原默认程序」记在这里，卸载时原样还回去，别把用户的关联弄丢
 const STORE_KEY = 'HKCU\\Software\\ApkStartInternational';
 const PREV_VALUE = 'assocPrev';
+const CHOICE_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.apk\\UserChoice';
+const CAPABILITIES = STORE_KEY + '\\Capabilities';
+const APP_NAME = 'ApkStart International';
+
+function regValue(key, name) {
+  try {
+    const out = execFileSync('reg', ['query', key, '/v', name], {windowsHide:true,encoding:'utf8'});
+    const line=String(out).split(/\r?\n/).find(l=>/\bREG_SZ\b/i.test(l));
+    return line ? (line.match(/\bREG_SZ\s+(.*)$/i)?.[1]||'').trim() : '';
+  } catch (_) {return '';}
+}
+function launcherCommand(exePath, extraArgs) {
+  return '"'+exePath+'" '+(extraArgs?extraArgs+' ':'')+'"%1"';
+}
+function associationStatus(exePath, extraArgs) {
+  const expected=launcherCommand(exePath,extraArgs).toLowerCase();
+  const own=regDefault(CLASSES+'\\'+PROGID+'\\shell\\open\\command');
+  const choice=regValue(CHOICE_KEY,'ProgId');
+  const effective=choice||regDefault('HKCR\\'+EXT);
+  const actual=effective?regDefault('HKCR\\'+effective+'\\shell\\open\\command'):'';
+  const available=own.toLowerCase()===expected;
+  return {registered:available&&actual.toLowerCase()===expected,available,selectionRequired:!(available&&actual.toLowerCase()===expected)};
+}
 
 function reg(args) {
   try {
@@ -65,29 +88,25 @@ try {
  * @param {string} [extraArgs] 开发模式下需要先传应用目录，例如 "\"C:\\path\\apkstart\""
  */
 function registerAssociation(exePath, iconPath, extraArgs) {
-  const icon = iconPath || exePath;
-  const command = `"${exePath}" ${extraArgs ? extraArgs + ' ' : ''}"%1"`;
-
-  // 记住关联前 .apk 的默认程序：用户本来装了别的安卓工具时，卸载 ApkStart
-  // 之后应该还给他，而不是把 .apk 变成「没有默认程序」。
-  const prev = regDefault(`${CLASSES}\\${EXT}`);
-  if (prev && prev !== PROGID) {
-    reg(['add', STORE_KEY, '/v', PREV_VALUE, '/d', prev, '/f']);
-  } else if (!prev) {
-    try { execFileSync('reg', ['delete', STORE_KEY, '/v', PREV_VALUE, '/f'], { windowsHide: true, stdio: 'pipe' }); } catch (_) { /* 本来就没有 */ }
-  }
-
-  reg(['add', `${CLASSES}\\${EXT}`, '/ve', '/d', PROGID, '/f']);
-  reg(['add', `${CLASSES}\\${EXT}\\OpenWithProgids`, '/v', PROGID, '/t', 'REG_NONE', '/f']);
-
-  reg(['add', `${CLASSES}\\${PROGID}`, '/ve', '/d', 'Android 应用包', '/f']);
-  reg(['add', `${CLASSES}\\${PROGID}`, '/v', 'FriendlyTypeName', '/d', 'Android 应用包', '/f']);
-  reg(['add', `${CLASSES}\\${PROGID}\\DefaultIcon`, '/ve', '/d', `"${icon}",0`, '/f']);
-  reg(['add', `${CLASSES}\\${PROGID}\\shell\\open`, '/ve', '/d', '安装到 ApkStart', '/f']);
-  reg(['add', `${CLASSES}\\${PROGID}\\shell\\open\\command`, '/ve', '/d', command, '/f']);
-
+  const command=launcherCommand(exePath,extraArgs);
+  const icon=iconPath||exePath;
+  // Register an available handler. Never override Windows' selected default.
+  const writes=[
+    ['add',CLASSES+'\\'+PROGID,'/ve','/d','Android package (APK)','/f'],
+    ['add',CLASSES+'\\'+PROGID,'/v','FriendlyTypeName','/d','Android package (APK)','/f'],
+    ['add',CLASSES+'\\'+PROGID+'\\DefaultIcon','/ve','/d','"'+icon+'",0','/f'],
+    ['add',CLASSES+'\\'+PROGID+'\\shell\\open','/ve','/d','Open with ApkStart International','/f'],
+    ['add',CLASSES+'\\'+PROGID+'\\shell\\open\\command','/ve','/d',command,'/f'],
+    ['add',CLASSES+'\\'+EXT+'\\OpenWithProgids','/v',PROGID,'/t','REG_NONE','/f'],
+    ['add',CAPABILITIES,'/v','ApplicationName','/d',APP_NAME,'/f'],
+    ['add',CAPABILITIES,'/v','ApplicationDescription','/d','Open Android APK packages in ApkStart International','/f'],
+    ['add',CAPABILITIES+'\\FileAssociations','/v',EXT,'/d',PROGID,'/f'],
+    ['add','HKCU\\Software\\RegisteredApplications','/v',APP_NAME,'/d','Software\\ApkStartInternational\\Capabilities','/f']
+  ];
+  const ok=writes.map(reg).every(Boolean);
   notifyShell();
-  return { ok: true, progId: PROGID, previous: prev };
+  const status=associationStatus(exePath,extraArgs);
+  return {...status,ok:ok&&status.available,progId:PROGID};
 }
 
 /**
@@ -98,7 +117,10 @@ function registerAssociation(exePath, iconPath, extraArgs) {
  *  2) 没有记录且当前默认值仍是我们的 → 才清空；
  *  3) 当前默认值是别人的 → 一个字节都不动。
  */
-function unregisterAssociation() {
+function unregisterAssociation(exePath, extraArgs) {
+  if(exePath&&regDefault(CLASSES+'\\'+PROGID+'\\shell\\open\\command').toLowerCase()!==launcherCommand(exePath,extraArgs).toLowerCase())return {ok:false,reason:'different-installation'};
+  reg(['delete','HKCU\\Software\\RegisteredApplications','/v',APP_NAME,'/f']);
+  reg(['delete',CAPABILITIES,'/f']);
   reg(['delete', `${CLASSES}\\${EXT}\\OpenWithProgids`, '/v', PROGID, '/f']);
   reg(['delete', `${CLASSES}\\${PROGID}`, '/f']);
 
@@ -116,4 +138,4 @@ function unregisterAssociation() {
   return { ok: true, restored };
 }
 
-module.exports = { registerAssociation, unregisterAssociation, PROGID };
+module.exports = { registerAssociation, unregisterAssociation, associationStatus, PROGID };

@@ -1,8 +1,9 @@
 ﻿# Exercise the packaged application's normal Windows shell entry points.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable, [switch]$InstallLiveApk,
+param([Parameter(Mandatory)][string]$Executable, [switch]$InstallLiveApk,[switch]$UseInstalledRegistration,
       [ValidateSet('api','calculator')][string]$Fixture='api')
 $ErrorActionPreference = 'Stop'
+if ($InstallLiveApk -and $UseInstalledRegistration) {throw 'Installed registration mode is approval-only'}
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:ASI_RUNNER_KIND -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Requires a disposable hosted Windows runner'
 }
@@ -10,7 +11,7 @@ $exe = (Resolve-Path -LiteralPath $Executable).Path
 $root = Join-Path $env:RUNNER_TEMP ('asi-shell-' + [guid]::NewGuid().ToString('N'))
 $env:APPDATA = Join-Path $root 'roaming'
 $env:ASI_SHELL_EXE = $exe
-$env:ASI_SHELL_USERDATA = if ($InstallLiveApk) { '' } else { Join-Path $root 'chromium' }
+$env:ASI_SHELL_USERDATA = if ($InstallLiveApk -or $UseInstalledRegistration) { '' } else { Join-Path $root 'chromium' }
 New-Item -ItemType Directory -Path $env:APPDATA | Out-Null
 $extension = 'HKCU:\Software\Classes\.apk'
 function Get-Handler {
@@ -20,12 +21,27 @@ if ((Get-Handler) -or (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersio
     throw 'The hosted desktop already has a user-selected APK association'
 }
 function Register-App {
-    @'
+    $previous=Get-Handler
+    if ($UseInstalledRegistration) {
+        $registered=(Get-Item -LiteralPath 'HKCU:\Software\Classes\ApkStartInternational.apk\shell\open\command').GetValue('')
+        if ($registered -cne ('"'+$exe+'" "%1"')) {throw 'Setup did not register its own executable'}
+        $null=Get-ItemProperty -LiteralPath 'HKCU:\Software\Classes\.apk\OpenWithProgids' -Name 'ApkStartInternational.apk' -ErrorAction Stop
+        $null=Get-ItemProperty -LiteralPath 'HKCU:\Software\RegisteredApplications' -Name 'ApkStart International' -ErrorAction Stop
+    } else {
+        @'
 const {registerAssociation} = require('./src/core/assoc');
 const data = process.env.ASI_SHELL_USERDATA;
-registerAssociation(process.env.ASI_SHELL_EXE, undefined, data ? '--user-data-dir="' + data + '"' : '');
+const r=registerAssociation(process.env.ASI_SHELL_EXE, undefined, data ? '--user-data-dir="' + data + '"' : '');
+if(!r.ok)throw Error('Registration failed: '+JSON.stringify(r));
 '@ | node
-    if ($LASTEXITCODE -ne 0 -or (Get-Handler) -ne 'ApkStartInternational.apk') {throw 'Registration failed'}
+        if ($LASTEXITCODE -ne 0) {throw 'Registration failed'}
+    }
+    if ((Get-Handler) -ne $previous) {throw 'Registration changed the prior default'}
+    # Test-only legacy fallback in a disposable clean runner. Do not edit UserChoice.
+    if (!$previous) {
+        if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.apk\UserChoice') {throw 'Unexpected user choice'}
+        Set-Item -LiteralPath $extension -Value 'ApkStartInternational.apk'
+    }
 }
 function Unregister-App {
     node -e "require('./src/core/assoc').unregisterAssociation()"
@@ -299,6 +315,10 @@ console.log(id);
             Open-Apk ('APK ' + $language.Code + '.apk') $approvalApk 'com.example.test' 'default' $language.Button $language.Profile $language.Package
         }
     }
+    if ($UseInstalledRegistration) {
+        Set-Item -LiteralPath $extension -Value ''
+        Write-Output 'SETUP_SHELL_APK_APPROVAL_OK'
+    } else {
     Unregister-App
     if (Get-Handler) {throw 'Initial empty association was not restored'}
     Set-Item -LiteralPath $extension -Value 'ASI.Test.Previous'
@@ -310,6 +330,7 @@ console.log(id);
     Unregister-App
     if ((Get-Handler) -ne 'ASI.Test.LaterSelection') {throw 'A subsequent handler choice was overwritten'}
     Write-Output 'SHELL_HANDLER_PRESERVATION_OK'
+    }
     if ($InstallLiveApk) {
         $report.complete = $true
         Save-DesktopPhase 'Verified Windows file association restoration'
@@ -325,7 +346,7 @@ console.log(id);
     }
     throw
 } finally {
-    if ((Get-Handler) -eq 'ApkStartInternational.apk') {Unregister-App}
+    if ((Get-Handler) -eq 'ApkStartInternational.apk') {if ($UseInstalledRegistration) {Set-Item -LiteralPath $extension -Value ''} else {Unregister-App}}
     if ((Get-Handler) -in @('ASI.Test.Previous','ASI.Test.LaterSelection')) {Set-Item -LiteralPath $extension -Value ''}
     Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -eq $exe } | Stop-Process -Force
