@@ -304,7 +304,7 @@ console.log(id);
         node -e "require('node:fs').writeFileSync(process.argv[1],require('./test/lib/make-apk').buildApkBytes({abis:['x86_64']}))" $approvalApk
         if ($LASTEXITCODE -ne 0) {throw 'Could not generate the APK approval fixture'}
         Open-Apk 'APK first launch.apk' $approvalApk 'com.example.test' 'default' 'Cancel'
-        Open-Apk 'APK secondary launch.apk' $approvalApk 'com.example.test' 'default' 'Cancel'
+        Open-Apk 'Ứng dụng thử nghiệm có dấu.apk' $approvalApk 'com.example.test' 'default' 'Cancel'
         foreach ($language in @(
             @{Code='vi'; Button='Hủy'; Profile='Hồ sơ'; Package='Mã gói'},
             @{Code='zh-CN'; Button='取消'; Profile='配置文件'; Package='包名'}
