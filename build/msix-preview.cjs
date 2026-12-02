@@ -78,7 +78,7 @@ async function main(){
   const pwsh=path.join(process.env.ProgramFiles||'C:\\Program Files','PowerShell','7','pwsh.exe');
   if(!fs.existsSync(pwsh))throw Error('PowerShell 7 required for the Store DPI resource build');
   execFileSync(pwsh,['-NoProfile','-NonInteractive','-File',path.join(root,'scripts','asi','store-dpi-manifest.ps1'),
-    '-Executable',path.join(appDir,exe),'-Evidence',path.join(out,'dpi-evidence')],{stdio:'inherit',windowsHide:true});
+    '-Executable',path.join(appDir,exe),'-Evidence',path.join(out,'dpi-evidence'),'-AssemblyVersion',version],{stdio:'inherit',windowsHide:true});
   const patched=await inventory(appDir);
   assertPayload(patched);
   assertOnlyLauncherChanged(files,patched);
