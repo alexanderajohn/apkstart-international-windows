@@ -571,6 +571,18 @@ console.log(id);
     if ($InstallLiveApk) {
         $report.error = $_.Exception.Message
         $report | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $reportPath -Encoding UTF8
+        # Capture the owned disposable Android guest before cleanup, even if
+        # install or launch failed before the normal pixel checkpoint.
+        if($FreshRuntime -and $Fixture -eq 'calculator' -and $profileId -match '^p_[a-f0-9]{16}$'){
+            try {
+                $env:ANDROID_ADB_SERVER_PORT='5044'
+                $failureAdb=Join-Path $env:ASI_DESKTOP_RUNTIME_DIR 'platform-tools/adb.exe'
+                if(Test-Path -LiteralPath $failureAdb -PathType Leaf){
+                    node scripts/asi/owned-desktop-check.cjs diagnostic $failureAdb $profileId 'org.fossify.math' (Join-Path $env:RUNNER_TEMP 'desktop-calculator-guest-failure.png')
+                    if($LASTEXITCODE -ne 0){Write-Warning 'Owned failure diagnostics unavailable'}
+                }
+            }catch{Write-Warning ('Guest failure diagnostic: '+$_.Exception.Message)}
+        }
     }
     $logs = Join-Path $env:APPDATA 'apkstart-international/logs'
     foreach ($name in @('app.log','emulator.log')) {

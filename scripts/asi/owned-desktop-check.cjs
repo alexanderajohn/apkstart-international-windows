@@ -23,8 +23,8 @@ async function main(){
   const checkGuest=()=>verifyOwnerWhenReady(client,store.profiles,id,owner);
   await checkGuest();
   const state=await readPackageState(client,pkg,{checkGuest});
-  if(mode==='capture'){
-    assert.equal(state.status,'present');
+  if(mode==='capture'||mode==='diagnostic'){
+    if(mode==='capture')assert.equal(state.status,'present');
     const output=path.resolve(arg);
     const rel=path.relative(path.resolve(process.env.RUNNER_TEMP),output);
     assert.ok(rel && !rel.startsWith('..')&&!path.isAbsolute(rel));
@@ -35,7 +35,7 @@ async function main(){
     const health=await readGuestUi(client,pkg);
     const stateFile=output.replace(/\.png$/i,'.state.txt');
     fs.writeFileSync(stateFile,JSON.stringify(health,null,2)+'\n');
-    if(!health.ready){
+    if(!health.ready||mode==='diagnostic'){
       // Hosted fixture only: retain ANR reason and process timings, not a
       // blanket device log or production-user data.
       await checkGuest();
@@ -51,7 +51,7 @@ async function main(){
       }
     }
     console.log('GUEST_FRAME_CAPTURED '+png.length+' '+JSON.stringify(health).slice(0,2500));
-    assert.ok(health.ready,'Calculator does not own healthy Android input focus');
+    if(mode==='capture')assert.ok(health.ready,'Calculator does not own healthy Android input focus');
 
   }else if(mode==='present'){
     assert.equal(state.status,'present');
