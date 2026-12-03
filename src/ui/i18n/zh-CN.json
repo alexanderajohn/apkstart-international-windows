@@ -620,5 +620,8 @@
   "Cancel": "取消",
   "Uninstall this Android app and its saved data? The original APK and Windows shortcuts may remain.": "卸载 Android 应用及其数据？原始 APK 和 Windows 快捷方式可能保留。",
   "Clear this Android app's saved data? This cannot be undone.": "清除该 Android 应用的数据？此操作不可撤销。",
-  "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android 尚未确认卸载。已保留应用记录，请检查 Android 后重试。"
+  "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android 尚未确认卸载。已保留应用记录，请检查 Android 后重试。",
+  "Embedded window (experimental)": "嵌入窗口（实验性）",
+  "Native Android window (recommended)": "独立 Android 窗口（推荐）",
+  "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens.": "推荐独立窗口以避免嵌入显示兼容性问题。嵌入模式为实验功能，下次打开应用时生效。"
 }

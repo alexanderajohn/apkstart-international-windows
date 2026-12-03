@@ -753,8 +753,11 @@ public class ApkAgent
 
     static void Detach()
     {
-        if (_emu == IntPtr.Zero) return;
-        SetParent(_emu, IntPtr.Zero);
+        if (_emu == IntPtr.Zero || !IsWindow(_emu)) return;
+        uint pid; GetWindowThreadProcessId(_emu,out pid);
+        if(!IsOurs(pid))return;
+        // Do not reparent an already-native Qt surface.
+        if(GetAncestor(_emu, 2) != _emu)SetParent(_emu, IntPtr.Zero);
         uint style = (uint)GetWindowLong(_emu, GWL_STYLE);
         style &= ~WS_CHILD;
         style |= (uint)(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
@@ -762,7 +765,9 @@ public class ApkAgent
         int ex = GetWindowLong(_emu, GWL_EXSTYLE);
         ex |= WS_EX_APPWINDOW;
         SetWindowLong(_emu, GWL_EXSTYLE, ex);
-        SetWindowPos(_emu, IntPtr.Zero, 60, 40, 480, 853, SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        SetWindowPos(_emu, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+        _host=IntPtr.Zero;
+        _chromeRender=IntPtr.Zero;
         // 独立窗口模式下要保留句柄：show / layout 都靠它定位真实窗口。
         // 嵌入模式（默认）仍然清空，保持原有语义。
         if (!_detachedMode) _emu = IntPtr.Zero;
@@ -775,14 +780,17 @@ public class ApkAgent
     {
         if (_emu == IntPtr.Zero) _emu = FindEmulator();
         IntPtr e = _emu;
-        if (e == IntPtr.Zero) { _host = IntPtr.Zero; return; }
+        uint pid=0;
+        if(e!=IntPtr.Zero)GetWindowThreadProcessId(e,out pid);
+        if (e == IntPtr.Zero || !IsWindow(e) || !IsOurs(pid)) { _host = IntPtr.Zero; _emu=IntPtr.Zero; return; }
         ShowWindow(e, 0);
-        SetParent(e, IntPtr.Zero);
+        if(GetAncestor(e, 2) != e)SetParent(e, IntPtr.Zero);
         uint style = (uint)GetWindowLong(e, GWL_STYLE);
         style &= ~WS_CHILD;
         // 把 WS_VISIBLE(0x10000000) 一起补回来：它可能被「SetParent 到隐藏宿主」那次操作隐式清掉，
         // 第三方底座（MuMu）自己不会重新显示，用户关掉应用窗口后就再也看不到模拟器。
-        style |= (uint)(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | 0x10000000);
+        style |= (uint)(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+        style &= ~0x10000000u;
         SetWindowLong(e, GWL_STYLE, (int)style);
         int ex = GetWindowLong(e, GWL_EXSTYLE);
         ex |= WS_EX_APPWINDOW;
@@ -1298,8 +1306,12 @@ public class ApkAgent
                         // 所以这里要重新找一次，否则 show/layout 全部作用在空句柄上，
                         // 表现就是「切独立窗口后模拟器窗口不见了」。
                         if (_emu == IntPtr.Zero) _emu = FindEmulator();
-                        if (_emu != IntPtr.Zero) ShowWindow(_emu, 5);
-                        Reply(sock, "{\"ok\":" + (_emu != IntPtr.Zero ? "true" : "false") + "}");
+                        if (_emu != IntPtr.Zero && IsWindow(_emu))
+                        {
+                            ShowWindow(_emu,IsIconic(_emu)?9:5);
+                            if(_detachedMode)SetForegroundWindow(_emu);
+                        }
+                        Reply(sock, "{\"ok\":" + (_emu != IntPtr.Zero && IsWindowVisible(_emu) ? "true" : "false") + "}");
                     }
                     else if (cmd == "detach")
                     {
@@ -1309,9 +1321,30 @@ public class ApkAgent
                         _detachedMode = L(line, "keep") == 1;
                         // 独立模式可能从没 embed 过（_emu 还是 0），先找一次，
                         // 否则 Detach 会直接 return，后续 show/layout 全部作用在空句柄上。
-                        if (_emu == IntPtr.Zero) _emu = FindEmulator();
+                        if (_emu == IntPtr.Zero || !IsWindow(_emu)) _emu = FindEmulator();
                         Detach();
-                        Reply(sock, "{\"ok\":true,\"emu\":" + _emu.ToInt64() + "}");
+                        uint pid=0;
+                        if(_emu!=IntPtr.Zero)GetWindowThreadProcessId(_emu,out pid);
+                        bool ok=_emu!=IntPtr.Zero && IsWindow(_emu) && IsOurs(pid) && GetAncestor(_emu,2)==_emu;
+                        Reply(sock, "{\"ok\":"+(ok?"true":"false")+",\"emu\":" + (ok?_emu.ToInt64():0) + "}");
+                    }
+                    else if (cmd == "native-state")
+                    {
+                        IntPtr expected = ParseHwnd(S(line,"target"));
+                        uint pid=0;
+                        if(expected!=IntPtr.Zero)GetWindowThreadProcessId(expected,out pid);
+                        bool owned=expected!=IntPtr.Zero && expected==_emu && IsWindow(expected) && IsOurs(pid) && GetAncestor(expected,2)==expected;
+                        Reply(sock, "{\"ok\":true,\"alive\":"+(owned?"true":"false")+
+                          ",\"visible\":"+(owned&&IsWindowVisible(expected)?"true":"false")+
+                          ",\"minimized\":"+(owned&&IsIconic(expected)?"true":"false")+"}");
+                    }
+                    else if (cmd == "native-minimize")
+                    {
+                        uint pid=0;
+                        if(_emu!=IntPtr.Zero)GetWindowThreadProcessId(_emu,out pid);
+                        bool ok=_detachedMode && _emu!=IntPtr.Zero && IsWindow(_emu) && IsOurs(pid) && GetAncestor(_emu,2)==_emu;
+                        if(ok)ShowWindow(_emu,6);
+                        Reply(sock,"{\"ok\":"+(ok?"true":"false")+"}");
                     }
                     else if (cmd == "title")
                     {
@@ -1369,7 +1402,8 @@ public class ApkAgent
                         {
                             // 先确保它是可见的顶层窗口（WS_CHILD 已被 Detach 摘掉）
                             ShowWindow(_emu, 5);
-                            bool positioned = GetParent(_emu) == IntPtr.Zero &&
+                            uint pid;GetWindowThreadProcessId(_emu,out pid);
+                            bool positioned = _detachedMode && IsOurs(pid) && GetAncestor(_emu,2)==_emu &&
                                 SetWindowPos(_emu, HWND_TOP,
                                     (int)L(line, "x"), (int)L(line, "y"),
                                     (int)L(line, "w"), (int)L(line, "h"),

@@ -446,6 +446,7 @@ class Runtime {
         recordOwner(store.profiles, owner);
       }
       this._profileOwnedRuntime = true;
+      if(this.apkOperationBusy)await this.emulator.setPriority('normal').catch(() => {});
       await this.prepare(client);
       // 快照改成「空闲时再存」：立刻存要写 1~3GB，会和用户刚点开的应用抢磁盘 I/O
       this._armSnapshotSave(20000);
@@ -518,7 +519,7 @@ class Runtime {
         const r = await this.ensure({ onLog: (m) => onLog(`预热：${m}`) });
         if (r && r.ok) {
           // 预热期间用户可能已经点开了应用：这时不能把它摁到 idle 优先级
-          if (this._activeApps.size === 0) await this.emulator.setPriority('idle').catch(() => {});
+          if (this._activeApps.size === 0 && !this.apkOperationBusy) await this.emulator.setPriority('idle').catch(() => {});
           const ms = Date.now() - t0;
           this.log(`预热完成（${Math.round(ms / 1000)}s）`);
           return { ok: true, bootMs: ms };
@@ -915,6 +916,7 @@ class Runtime {
       this.emuSerial = owner.serial;
       this.emulator.port = Number(owner.serial.slice(9));
       this._profileOwnedRuntime = true;
+      if(this.apkOperationBusy)await this.emulator.setPriority('normal').catch(() => {});
       await this.prepare(client);
       return { ok:true, client, engine:'emulator', reused:true };
     }
@@ -1070,7 +1072,7 @@ class Runtime {
       // game 模式下即使暂时没有应用窗口也保持高优先级，
       // 否则下次点开要重新提权、首个输入会有明显延迟。
       const keepHigh = (s.engine && s.engine.priorityMode) === 'game';
-      await this.emulator.setPriority(keepHigh ? 'normal' : 'idle').catch(() => {});
+      await this.emulator.setPriority((keepHigh || this.apkOperationBusy) ? 'normal' : 'idle').catch(() => {});
       // 现在最空闲：把内存状态存成快照，下次开机走恢复而不是冷启动
       this._armSnapshotSave(8000);
       try { onIdle(true); } catch (_) { /* ignore */ }

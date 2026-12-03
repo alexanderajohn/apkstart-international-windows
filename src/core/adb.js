@@ -834,6 +834,8 @@ class AdbClient {
     // 以前是 7 条命令串行发，每条都要新起一个 adb 进程（Windows 上 150~250ms），
     // 合计 1~1.7 秒，全压在「点开应用」的等待里。合成一条 shell 后只剩一次往返。
     const cmds = [
+      // Exit forced idle before launching an interactive application.
+      'dumpsys deviceidle unforce',
       'wm dismiss-keyguard',
       'settings put global policy_control immersive.status=*',
       'settings put secure immersive_mode_confirmations confirmed',

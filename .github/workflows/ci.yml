@@ -513,8 +513,8 @@ jobs:
           $ErrorActionPreference='Stop'
           $report=Join-Path $env:RUNNER_TEMP 'desktop-evidence.json'
           $record=Get-Content -Raw $report | ConvertFrom-Json
-          if (!$record.complete -or $record.revision -cne $env:GITHUB_SHA -or !$record.freshRuntime) {throw 'Incomplete or stale real APK evidence'}
-          foreach ($phase in @('Acquired fresh Android SDK components through application provisioning','Verified automatic launch after approved installation, before opening any shortcut','Opened original shortcut and observed the visible app window','Verified maximize, restore and minimize with the real title bar','Observed installed Android Activity in the foreground','Closed and reopened the installed Android app from the original shortcut','Verified absent and delayed package paths with real APK digest checks','Verified non-black calculator desktop content after launch','Verified non-black calculator desktop content after reopen','Verified non-black calculator content before window state changes','Cancelled real uninstall through localized UI and retained package and cache','Confirmed real uninstall through localized UI, package removed and host APKs retained')) {
+          if (!$record.complete -or $record.revision -cne $env:GITHUB_SHA -or !$record.freshRuntime -or $record.displayMode -cne 'native-default') {throw 'Incomplete or stale real APK evidence'}
+          foreach ($phase in @('Acquired fresh Android SDK components through application provisioning','Verified automatic launch after approved installation, before opening any shortcut','Opened original shortcut and observed the visible app window','Verified maximize, restore and minimize with native window system commands','Observed installed Android Activity in the foreground','Closed and reopened the installed Android app from the original shortcut','Verified absent and delayed package paths with real APK digest checks','Verified non-black calculator desktop content after launch','Verified non-black calculator desktop content after reopen','Verified non-black calculator content before window state changes','Cancelled real uninstall through localized UI and retained package and cache','Confirmed real uninstall through localized UI, package removed and host APKs retained')) {
             if ($record.phases -notcontains $phase) {throw "Missing required evidence: $phase"}
           }
           $setup=@(Get-ChildItem -LiteralPath $env:ASI_GATE_PACKAGE -Filter '*-Setup.exe' -File)
@@ -534,6 +534,7 @@ jobs:
           path: |
             ${{ runner.temp }}/desktop-evidence.json
             ${{ runner.temp }}/desktop-calculator-*.png
+            ${{ runner.temp }}/desktop-calculator-*.state.txt
             ${{ runner.temp }}/desktop-layout-*.txt
           retention-days: 14
           if-no-files-found: warn

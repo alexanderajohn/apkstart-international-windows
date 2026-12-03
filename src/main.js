@@ -1199,6 +1199,7 @@ async function launchOne(pkg) {
           // 都用新 client，否则全部静默失败（catch 吞掉，应用起不来画面）。
           const newRt = await restartForOrientation(wantLand, { reloadApp: false });
           if (!newRt?.ok) throw Error('Android orientation restart failed. Retry from Runtime Manager.');
+          await newRt.client.prepareForeground().catch(() => {});
           mark('orientation fixed');
           return newRt;
         }
@@ -1246,7 +1247,8 @@ async function launchOne(pkg) {
       } catch (_) { /* 窗口可能刚关闭 */ }
     }
     appWin.setState({ ready: true, tip: '' });
-    if (!detachedMode) appWin.scheduleFit(6);
+    if (detachedMode) appWin.watchNativeClose();
+    else appWin.scheduleFit(6);
     // 容器会话：环境已经就绪，这里只做「按应用裁剪 + 打开后台轮询」，
     // 不再为这个 App 重新引导一遍 Android。鼠标键位钩子由窗口 focus 事件
     // 按设置决定，失焦即卸载。
@@ -1361,8 +1363,8 @@ function startNotifier() {
       getAppIcon: (pkg) => (store.getApp(pkg) || {}).icoPath || '',
       onOpen: (pkg) => {
         if (appWin && appWin.isOpen && appWin.pkg === pkg) {
-          appWin.win.show();
-          appWin.win.focus();
+          if(appWin.detachedMode)appWin.agent.show().catch(()=>{});
+          else {appWin.win.show();appWin.win.focus();}
         } else {
           runLaunch(pkg).catch(() => {});
         }
@@ -3460,10 +3462,10 @@ if (!gotLock) {
       // 画面窗口由窗口代理按进程作用域自己找（自带 emulator 的窗口就是我们拉起来的）
       windowTargets: () => null,
     });
-    appWin.onCloseApp((pkg) => {
+    appWin.onCloseApp(async (pkg) => {
       // 关窗口 = 停这个应用；最后一个窗口关掉时容器停放（降优先级、停轮询），
       // 但 Android 环境留着，下次点开是秒进而非重新冷启动。
-      runtime?.endApp(pkg, { onIdle: onContainerActive }).catch(() => {});
+      await runtime?.endApp(pkg, { onIdle: onContainerActive }).catch(() => {});
       // 外部关闭（Alt+F4 / 任务栏关闭）也要清当前应用标记，否则托盘菜单
       // 还显示「关闭当前应用（xxx）」但点了没反应（应用已经停了）。
       if (currentAppPkg === pkg) currentAppPkg = null;

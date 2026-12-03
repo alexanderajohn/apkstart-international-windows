@@ -675,10 +675,8 @@ class EmulatorEngine {
     // qemu 是 detached 的独立进程，等它真正起来再把优先级降下来。
     // 不降的话 2~4 个 vCPU 线程会以 Normal 优先级和 Windows 桌面抢 CPU，
     // 用户最直观的感受就是「一打开 ApkStart，鼠标就发飘、整机变卡」。
-    const perf = this.settings?.engine?.priorityMode === 'performance';
-    setTimeout(() => {
-      this.setPriority(perf ? 'normal' : 'below').catch(() => {});
-    }, 3500).unref?.();
+    // A delayed demotion races boot and foreground work. Leave ordinary
+    // scheduling in place; only the Runtime idle path may lower priority.
     return { proc, args };
   }
 

@@ -587,3 +587,25 @@ test('uninstall confirmation never treats a pending package or lost ownership as
   await assert.rejects(confirmUninstalled(client,pkg,{...options,checkGuest:async()=>{throw Error('owner changed');}}),/owner changed/);
   await assert.rejects(confirmUninstalled(client,pkg),/Profile ownership/);
 });
+
+
+test('native display is the migrated RC default and experimental embed requires a new explicit choice',()=>{
+  const s=fs.readFileSync(path.join(root,'src/core/store.js'),'utf8');
+  assert.match(s,/windowEmbed: false,\s*windowDisplayRevision: 1/);
+  assert.match(s,/if\(saved\.display\?\.windowDisplayRevision !== 1\)s\.display\.windowEmbed=false/);
+  assert.match(s,/typeof patch\?\.display\?\.windowEmbed==='boolean'/);
+  const agent=fs.readFileSync(path.join(root,'src/core/win/agent.ps1'),'utf8');
+  assert.match(agent,/if\(GetAncestor\(_emu, 2\) != _emu\)SetParent\(_emu, IntPtr\.Zero\)/);
+  const helper=fs.readFileSync(path.join(root,'scripts/asi/owned-desktop-check.cjs'),'utf8');
+  assert.match(helper,/mCurrentFocus=/);
+  assert.match(helper,/Calculator does not own Android input focus/);
+});
+test('Android foreground exits forced idle and a delayed boot callback cannot demote an active operation',()=>{
+  const adb=fs.readFileSync(path.join(root,'src/core/adb.js'),'utf8');
+  const engine=fs.readFileSync(path.join(root,'src/core/engine.js'),'utf8');
+  const emu=fs.readFileSync(path.join(root,'src/core/emulator.js'),'utf8');
+  assert.match(adb,/async prepareForeground\(\)[\s\S]{0,900}dumpsys deviceidle unforce/);
+  assert.match(engine,/this\._activeApps\.size === 0 && !this\.apkOperationBusy/);
+  assert.match(engine,/if\(this\.apkOperationBusy\)await this\.emulator\.setPriority\('normal'\)/);
+  assert.doesNotMatch(emu,/this\.setPriority\(perf \? 'normal' : 'below'\)/);
+});

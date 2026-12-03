@@ -621,7 +621,10 @@ window.ASI_CATALOGS = {
     "Cancel": "Cancel",
     "Uninstall this Android app and its saved data? The original APK and Windows shortcuts may remain.": "Uninstall this Android app and its saved data? The original APK and Windows shortcuts may remain.",
     "Clear this Android app's saved data? This cannot be undone.": "Clear this Android app's saved data? This cannot be undone.",
-    "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android has not confirmed package removal. The app record has been retained; check Android and retry."
+    "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android has not confirmed package removal. The app record has been retained; check Android and retry.",
+    "Embedded window (experimental)": "Embedded window (experimental)",
+    "Native Android window (recommended)": "Native Android window (recommended)",
+    "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens.": "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens."
   },
   "vi": {
     "设置": "Cài đặt",
@@ -1245,7 +1248,10 @@ window.ASI_CATALOGS = {
     "Cancel": "Hủy",
     "Uninstall this Android app and its saved data? The original APK and Windows shortcuts may remain.": "Gỡ ứng dụng Android và dữ liệu đã lưu? Tệp APK gốc và lối tắt Windows có thể được giữ lại.",
     "Clear this Android app's saved data? This cannot be undone.": "Xóa dữ liệu đã lưu của ứng dụng Android? Không thể hoàn tác.",
-    "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android chưa xác nhận gỡ ứng dụng. Thông tin ứng dụng vẫn được giữ lại; hãy kiểm tra Android rồi thử lại."
+    "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android chưa xác nhận gỡ ứng dụng. Thông tin ứng dụng vẫn được giữ lại; hãy kiểm tra Android rồi thử lại.",
+    "Embedded window (experimental)": "Cửa sổ nhúng (thử nghiệm)",
+    "Native Android window (recommended)": "Cửa sổ Android riêng (khuyến nghị)",
+    "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens.": "Khuyến nghị cửa sổ riêng để tránh lỗi tương thích hiển thị của chế độ nhúng. Chế độ nhúng đang thử nghiệm. Thay đổi có hiệu lực ở lần mở ứng dụng tiếp theo."
   },
   "zh-CN": {
     "设置": "设置",
@@ -1869,6 +1875,9 @@ window.ASI_CATALOGS = {
     "Cancel": "取消",
     "Uninstall this Android app and its saved data? The original APK and Windows shortcuts may remain.": "卸载 Android 应用及其数据？原始 APK 和 Windows 快捷方式可能保留。",
     "Clear this Android app's saved data? This cannot be undone.": "清除该 Android 应用的数据？此操作不可撤销。",
-    "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android 尚未确认卸载。已保留应用记录，请检查 Android 后重试。"
+    "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android 尚未确认卸载。已保留应用记录，请检查 Android 后重试。",
+    "Embedded window (experimental)": "嵌入窗口（实验性）",
+    "Native Android window (recommended)": "独立 Android 窗口（推荐）",
+    "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens.": "推荐独立窗口以避免嵌入显示兼容性问题。嵌入模式为实验功能，下次打开应用时生效。"
   }
 };

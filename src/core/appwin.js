@@ -126,6 +126,8 @@ class AppWindow {
   async open(o) {
     if(this._parkingTask)await this._parkingTask;
     const { pkg, label, iconPath, portrait, fullscreen, detached } = o;
+    const modeChanged=this.isOpen && this.detachedMode!==!!detached;
+    if(modeChanged)await this.close({keepApp:true});
     this.detachedMode = !!detached;
     this._showWhileWaiting = !!o.showWhileWaiting;
     this._closedCb = o.onClosed || null;
@@ -318,6 +320,7 @@ class AppWindow {
     // 壳窗口在独立模式下绝不能露脸（它没有内容，只会是一块黑）。
     // 但 showWhileWaiting 时它现在是可见的「等待提示」，这里负责收起它。
     this._showWhileWaiting=false;
+    this._stopNativeWatch();
     this.detachedMode=true;
     if(this._fitTimer)clearTimeout(this._fitTimer);
     this._fitEpoch=(this._fitEpoch||0)+1;
@@ -328,6 +331,7 @@ class AppWindow {
     const dt = await this.agent.detach(true).catch((e) => ({ ok: false, error: e.message }));
     this._detachedDebug = `detach=${JSON.stringify(dt)}`;
     if(!dt?.ok || !dt.emu){this.lastEmbedError=this._detachedDebug;return false;}
+    this._nativeHandle=String(dt.emu);
     // 标题必须在 show 之前设。
     // 代理进程是常驻的，里面缓存着「上次设过的标题」（_ourTitle）；新模拟器窗口
     // 一 show 出来就会先被套上那个旧标题 —— 切换应用时窗口会以**上一个应用的
@@ -390,10 +394,11 @@ class AppWindow {
     this._detachedDebug += ` layout=${JSON.stringify(lay)}`;
     this.lastEmbedError = this._detachedDebug;
     this.lastEmbedOk = false;
-    return !!(lay && lay.ok !== false);
+    return !!(lay && lay.ok === true);
   }
 
   async embed() {
+    this._stopNativeWatch();
     if (!this.isOpen) return false;
     let last = null;
     this.lastEmbedOk = false;
@@ -581,7 +586,7 @@ class AppWindow {
     if (!this.isOpen) return;
     // 独立窗口模式：最小化的是模拟器原生窗口（agent.hide 会藏它），
     // 而不是那个看不见的壳窗口。
-    if (this.detachedMode) { this.agent.hide().catch(() => {}); return; }
+    if (this.detachedMode) { this.agent.nativeMinimize().catch(() => {}); return; }
     this.win.minimize();
   }
 
@@ -592,13 +597,42 @@ class AppWindow {
    * 反过来的话 Windows 会把跨进程的子窗口重新挂到桌面、并保持它原来的可见状态，
    * 用户桌面上就会凭空多出一个 "Android Emulator - apkstart5554" 的黑窗。
    */
+  _stopNativeWatch(){
+    if(this._nativeWatch)clearTimeout(this._nativeWatch);
+    this._nativeWatch=null;
+    this._nativeEpoch=(this._nativeEpoch||0)+1;
+  }
+
+  watchNativeClose(){
+    this._stopNativeWatch();
+    const epoch=this._nativeEpoch, win=this.win, handle=this._nativeHandle;
+    if(!handle||!this.detachedMode||!this.isOpen)return;
+    let misses=0;
+    const poll=async()=>{
+      if(this._nativeEpoch!==epoch||this.win!==win||!this.isOpen||!this.detachedMode)return;
+      const state=await this.agent.nativeState(handle).catch(()=>null);
+      if(this._nativeEpoch!==epoch||this.win!==win||!this.isOpen||!this.detachedMode)return;
+      if(state?.ok===true){
+        if(state.alive && (state.visible||state.minimized))misses=0;
+        else misses++;
+        if(misses>=3){await this.close();return;}
+      }
+      this._nativeWatch=setTimeout(poll,1000);
+      this._nativeWatch.unref?.();
+    };
+    this._nativeWatch=setTimeout(poll,1000);
+    this._nativeWatch.unref?.();
+  }
+
   close({ keepApp = false } = {}) {
+    this._stopNativeWatch();
+    this._nativeHandle=null;
     if (!this.isOpen) return this._parkingTask || Promise.resolve();
     const win = this.win;
     const pkg = this.pkg;
     this._syncHook(false);
     this.lastEmbedOk = false;
-    if (!keepApp && pkg && this._onCloseApp) this._onCloseApp(pkg);
+    const closeApp=(!keepApp&&pkg&&this._onCloseApp)?this._onCloseApp:null;
     this._selfClose = true;
     this.win = null;
     this.pkg = null;
@@ -608,7 +642,9 @@ class AppWindow {
       this._closing = false;
       if (this._closedCb) this._closedCb(pkg);
     };
-    const task=Promise.resolve(this.agent && this.agent.park()).catch(() => {}).then(done, done);
+    const task=Promise.resolve(this.agent && this.agent.park(0)).catch(() => {})
+      .then(async()=>{if(closeApp)await Promise.resolve(closeApp(pkg)).catch(()=>{});})
+      .then(done, done);
     this._parkingTask=task;
     task.finally(()=>{if(this._parkingTask===task)this._parkingTask=null;});
     return task;

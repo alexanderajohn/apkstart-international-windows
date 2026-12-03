@@ -620,5 +620,8 @@
   "Cancel": "Hủy",
   "Uninstall this Android app and its saved data? The original APK and Windows shortcuts may remain.": "Gỡ ứng dụng Android và dữ liệu đã lưu? Tệp APK gốc và lối tắt Windows có thể được giữ lại.",
   "Clear this Android app's saved data? This cannot be undone.": "Xóa dữ liệu đã lưu của ứng dụng Android? Không thể hoàn tác.",
-  "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android chưa xác nhận gỡ ứng dụng. Thông tin ứng dụng vẫn được giữ lại; hãy kiểm tra Android rồi thử lại."
+  "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android chưa xác nhận gỡ ứng dụng. Thông tin ứng dụng vẫn được giữ lại; hãy kiểm tra Android rồi thử lại.",
+  "Embedded window (experimental)": "Cửa sổ nhúng (thử nghiệm)",
+  "Native Android window (recommended)": "Cửa sổ Android riêng (khuyến nghị)",
+  "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens.": "Khuyến nghị cửa sổ riêng để tránh lỗi tương thích hiển thị của chế độ nhúng. Chế độ nhúng đang thử nghiệm. Thay đổi có hiệu lực ở lần mở ứng dụng tiếp theo."
 }

@@ -88,6 +88,10 @@ public static class ShellWindowState {
   [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h,out Rect r);
   [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+  public static bool NativeCommand(IntPtr h,uint command) {
+    if(!IsWindow(h) || !IsWindowVisible(h))return false;
+    return PostMessage(h,0x0112,new IntPtr((long)command),IntPtr.Zero);
+  }
   public static bool FocusForCapture(IntPtr h) {
     SetForegroundWindow(h); return GetForegroundWindow()==h;
   }
@@ -180,6 +184,20 @@ function Invoke-AppButton([IntPtr]$Handle, [string]$Label) {
         Start-Sleep -Milliseconds 200
     } until ([datetime]::UtcNow -ge $deadline)
     throw "Could not identify the app window button '$Label'"
+}
+function Get-NativeAppWindows([string]$Label) {
+    $sdk=[IO.Path]::GetFullPath($env:ASI_DESKTOP_RUNTIME_DIR).TrimEnd('\')+'\'
+    [int[]]$owned=@(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        $_.Name -match '^(emulator|qemu-system-)' -and $_.Path -and $_.Path.StartsWith($sdk,[StringComparison]::OrdinalIgnoreCase)
+    } | ForEach-Object {$_.Id})
+    if(!$owned.Count){return}
+    foreach($h in [ShellWindowState]::VisibleWindows($owned,$null,$Label)) {
+        if([ShellWindowState]::WindowClass($h) -match 'QWindowIcon'){ $h }
+    }
+}
+function Invoke-NativeControl([IntPtr]$Handle,[string]$Label,[uint32]$Command) {
+    if(@(Get-NativeAppWindows $Label) -notcontains $Handle){throw 'Native window is no longer the owned Android window'}
+    if(![ShellWindowState]::NativeCommand($Handle,$Command)){throw "Native window system command failed: $Command"}
 }
 function Assert-WindowState([IntPtr]$Handle, [bool]$Minimized, [bool]$Maximized) {
     $deadline = [datetime]::UtcNow.AddSeconds(10)
@@ -282,7 +300,7 @@ function Assert-RenderedCalculator([IntPtr]$Handle,[string]$Phase) {
     $file=Join-Path $env:RUNNER_TEMP ('desktop-calculator-'+$Phase+'.png')
     $guestFrame=Join-Path $env:RUNNER_TEMP ('desktop-calculator-guest-'+$Phase+'.png')
     node scripts/asi/owned-desktop-check.cjs capture $adb $profileId $pkg $guestFrame
-    if($LASTEXITCODE -ne 0){throw 'Could not capture the owned Android guest frame'}
+    $guestReady=$LASTEXITCODE -eq 0
     [ShellWindowState]::ChildLayout($Handle) | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP ('desktop-layout-'+$Phase+'.txt')) -Encoding UTF8
     for ($attempt=0;$attempt -lt 12;$attempt++) {
         $null=[ShellWindowState]::FocusForCapture($Handle)
@@ -311,6 +329,7 @@ function Assert-RenderedCalculator([IntPtr]$Handle,[string]$Phase) {
             }
             if($bright -ge [Math]::Ceiling($total*0.05) -and ($max-$min) -ge 35 -and $colors.Count -ge 3) {
                 Write-Host "Rendered calculator frame ${Phase}: $bright/$total bright samples, $($colors.Count) color bins"
+                if(!$guestReady){throw 'Android guest did not have a healthy foreground Calculator; see guest frame and state evidence'}
                 return
             }
         } finally { $graphics.Dispose(); $bitmap.Dispose() }
@@ -356,6 +375,7 @@ console.log(id);
         $report.profile = $profileId
         $report.package = $pkg
         $report.language = $uiText.code
+        $report.displayMode='native-default'
         $report.sha256 = $inputApk.hash
         Save-DesktopPhase 'Verified signed fixture digest and created isolated Profile'
         Open-Apk ($inputApk.title + ' from Explorer.apk') $src $pkg $profileId $uiText.install $uiText.profile $uiText.package
@@ -391,7 +411,7 @@ console.log(id);
             $deadline = [datetime]::UtcNow.AddMinutes(5)
             do {
                 Start-Sleep -Seconds 2
-                $autoOpened = Select-String -LiteralPath $log -SimpleMatch "launch ok $pkg embed=true" -Quiet
+                $autoOpened = Select-String -LiteralPath $log -SimpleMatch "launch ok $pkg detached=true" -Quiet
             } until ($autoOpened -or [datetime]::UtcNow -gt $deadline)
             if (!$autoOpened) {throw 'Approved APK did not open automatically before clicking the shortcut'}
             $foreground = & $adb -s $owner.serial shell dumpsys activity activities | Select-String ('topResumedActivity.*' + [regex]::Escape($pkg) + '/')
@@ -409,13 +429,12 @@ console.log(id);
         do {
             Start-Sleep -Seconds 2
             $newLog = @(Get-Content -LiteralPath $log -Encoding UTF8 | Select-Object -Skip $logBefore)
-            $attached = $newLog | Select-String -SimpleMatch "launch ok $pkg embed=true" -Quiet
+            $attached = $newLog | Select-String -SimpleMatch "launch ok $pkg detached=true" -Quiet
             $received = $newLog | Select-String -SimpleMatch "Received shortcut for $pkg in Profile $profileId" -Quiet
         } until (($received -and $attached) -or [datetime]::UtcNow -gt $deadline)
         if (!$received -or !$attached) {throw "Shortcut received=$([bool]$received), desktop display attached=$([bool]$attached)"}
-        [int[]]$owned = @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) | Where-Object {$_.Path -eq $exe} | ForEach-Object {$_.Id})
-        $windows = [ShellWindowState]::VisibleWindows($owned,$null,$label)
-        if (!$windows.Count) {throw 'No visible packaged app window with the installed app title'}
+        $windows = @(Get-NativeAppWindows $label)
+        if (!$windows.Count) {throw 'No visible owned native Android app window with the installed app title'}
         if ($windows.Count -ne 1) {throw 'App window title matched multiple owned windows'}
         $report.windowTitle = $label
         Save-DesktopPhase 'Opened original shortcut and observed the visible app window'
@@ -424,16 +443,16 @@ console.log(id);
             Assert-RenderedCalculator $handle 'initial'
             Save-DesktopPhase 'Verified non-black calculator content before window state changes'
         }
-        Invoke-AppButton $handle $uiText.maximize
+        Invoke-NativeControl $handle $label 0xF030
         Assert-WindowState $handle $false $true
-        Invoke-AppButton $handle $uiText.restore
+        Invoke-NativeControl $handle $label 0xF120
         Assert-WindowState $handle $false $false
-        Invoke-AppButton $handle $uiText.minimize
+        Invoke-NativeControl $handle $label 0xF020
         Assert-WindowState $handle $true $false
         # Bring back the minimized window just as Windows does from its taskbar.
         $null = [ShellWindowState]::ShowWindowAsync($handle,9)
         Assert-WindowState $handle $false $false
-        Save-DesktopPhase 'Verified maximize, restore and minimize with the real title bar'
+        Save-DesktopPhase 'Verified maximize, restore and minimize with native window system commands'
         $activity = & $adb -s $owner.serial shell dumpsys activity activities | Select-String ('topResumedActivity.*' + [regex]::Escape($pkg) + '/')
         if ($LASTEXITCODE -ne 0 -or !$activity) {throw "$pkg did not reach the foreground"}
         $report.activity = @($activity)[0].Line.Trim()
@@ -443,13 +462,14 @@ console.log(id);
             Save-DesktopPhase 'Verified non-black calculator desktop content after launch'
         }
         if ($FreshRuntime) {
-            Invoke-AppButton $handle $uiText.close
+            Invoke-NativeControl $handle $label 0xF060
             $deadline=[datetime]::UtcNow.AddSeconds(45)
             do {
                 Start-Sleep -Milliseconds 500
-                $closed=![ShellWindowState]::IsWindow($handle)
+                $closed=@(Get-NativeAppWindows $label) -notcontains $handle
             } until ($closed -or [datetime]::UtcNow -gt $deadline)
-            if (!$closed) {throw 'The installed app window did not close'}
+            if (!$closed) {throw 'The native Android window did not close'}
+            Start-Sleep -Seconds 8
             $logBefore=@(Get-Content -LiteralPath $log -Encoding UTF8).Count
             $null=[Diagnostics.Process]::Start($openLink)
             $deadline=[datetime]::UtcNow.AddMinutes(5)
@@ -457,11 +477,10 @@ console.log(id);
                 Start-Sleep -Seconds 2
                 $newLog=@(Get-Content -LiteralPath $log -Encoding UTF8 | Select-Object -Skip $logBefore)
                 $received=$newLog | Select-String -SimpleMatch "Received shortcut for $pkg in Profile $profileId" -Quiet
-                $attached=$newLog | Select-String -SimpleMatch "launch ok $pkg embed=true" -Quiet
+                $attached=$newLog | Select-String -SimpleMatch "launch ok $pkg detached=true" -Quiet
             } until (($received -and $attached) -or [datetime]::UtcNow -gt $deadline)
             if (!$received -or !$attached) {throw 'Closed app did not reopen through its Profile-qualified shortcut'}
-            [int[]]$owned=@(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) | Where-Object {$_.Path -eq $exe} | ForEach-Object {$_.Id})
-            $reopened=@([ShellWindowState]::VisibleWindows($owned,$null,$label))
+            $reopened=@(Get-NativeAppWindows $label)
             if ($reopened.Count -ne 1) {throw 'Expected one visible reopened app window'}
             $after=Get-Content -Raw (Join-Path $env:APPDATA "apkstart-international/profiles/$profileId/runtime-owner.json") | ConvertFrom-Json
             if ($after.profileId -ne $profileId -or $after.serial -notmatch '^emulator-\d+$') {throw 'Reopen lost Profile ownership'}
@@ -478,10 +497,8 @@ console.log(id);
             if($Fixture -eq 'calculator'){
                 # Exercise the actual packaged UI with a single isolated, signed
                 # fixture. Cancellation must retain the app and its cached APK.
-                Invoke-AppButton $reopened[0] $uiText.close
-                $deadline=[datetime]::UtcNow.AddSeconds(45)
-                while([ShellWindowState]::IsWindow($reopened[0]) -and [datetime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 250}
-                if([ShellWindowState]::IsWindow($reopened[0])){throw 'Calculator did not close before uninstall'}
+                # Exercise removal while the app is running, without stopping
+                # or replacing its owned guest before checking the package.
                 $null=Start-Process -FilePath $exe -PassThru
                 $deadline=[datetime]::UtcNow.AddSeconds(40)
                 do{

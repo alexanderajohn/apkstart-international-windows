@@ -31,7 +31,13 @@ async function main(){
     const png=await client.screenshot();
     assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
     fs.writeFileSync(output,png);
-    console.log('GUEST_FRAME_CAPTURED '+png.length);
+    const windows=await client.shell('dumpsys window windows',{timeout:15000});
+    const focus=String(windows).split(/\r?\n/).filter(line=>/mCurrentFocus=|mFocusedApp=|Application Not Responding|Application Error|ANR:/.test(line));
+    fs.writeFileSync(output.replace(/\.png$/i,'.state.txt'),focus.join('\n')+'\n');
+    console.log('GUEST_FRAME_CAPTURED '+png.length+' '+focus.join(' | ').slice(0,2000));
+    const current=focus.find(line=>line.includes('mCurrentFocus='))||'';
+    assert.ok(current.includes(' '+pkg+'/'),'Calculator does not own Android input focus: '+current);
+    assert.doesNotMatch(current,/Application Not Responding|Application Error|ANR:/i);
   }else if(mode==='present'){
     assert.equal(state.status,'present');
     const app=store.getApp(pkg);
