@@ -17,6 +17,7 @@ const store = require('./store');
 const { Provisioner } = require('./provision');
 const { AdbClient } = require('./adb');
 const { readOwner, verifyOwner } = require('./runtime-owner');
+const { recoverAvdLocks } = require('./avd-locks');
 const doctor = require('./doctor');
 const drivers = require('./drivers');
 const userdata = require('./userdata');
@@ -151,8 +152,7 @@ class EmulatorEngine {
   }
 
   assertAvdUnlocked(avdDir) {
-    if (fs.readdirSync(avdDir).some(name => /\.lock$/i.test(name)))
-      throw Error('AVD lock is held or stale. Close the owning emulator before starting this Profile.');
+    recoverAvdLocks(avdDir,{onRecovered:name=>this.log('Quarantined verified stale AVD lock: '+name)});
   }
 
   /**

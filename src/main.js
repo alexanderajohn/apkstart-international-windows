@@ -22,7 +22,7 @@ const ipcMain = {
 };
 
 const store = require('./core/store');
-const {t:translateSystem} = require('./ui/i18n/translator');
+const {t:translateSystem,normalize:normalizeLocale} = require('./ui/i18n/translator');
 function localText(text) { return translateSystem(text, store.getSettings().uiLocale || app.getLocale()); }
 const { Runtime } = require('./core/engine');
 const { inspectRuntime } = require('./core/runtime-readiness');
@@ -934,6 +934,8 @@ async function runInstall(filePath, {openAfterInstall = false} = {}) {
   if (store.profileSwitching) throw Error('Android Profile is switching');
   if (backupBusy) throw new Error('Backup or restore is in progress');
   showWindow();
+  // The native confirmation and management window must not be covered by a splash.
+  splashDone();
   // 同一个包正在装（用户连点了几次图标 / 拖了好几次）→ 只提示一次，别重复跑一遍安装
   if (installBusy) {
     if (installBusy === filePath) {
@@ -1005,7 +1007,7 @@ async function runInstall(filePath, {openAfterInstall = false} = {}) {
   } catch (e) {
     const detail = require('./core/diagnostic-privacy').redactText(e.message).replace(/[\r\n]+/g, ' ').slice(0, 500);
     appLog('APK installation failed: ' + detail);
-    send('install:error', { message: detail, file: filePath, needsSetup: !!e.needsSetup });
+    send('install:error', { message: localText(detail), file: filePath, needsSetup: !!e.needsSetup });
     if (e.needsSetup) send('ui:navigate', 'setup');
     // 同一条错误 8 秒内只弹一次系统通知：连续重试时不会在右下角刷屏
     const now = Date.now();
@@ -1035,10 +1037,11 @@ async function installFromShell(filePath) {
   await runLaunch(result.app.package);
 }
 function reportShellError(error) {
+  splashDone();
   if (error?.asiInstallReported) return;
   appLog('Shell APK request failed: ' + require('./core/diagnostic-privacy').redactText(String(error?.message || error)).replace(/[\r\n]+/g, ' ').slice(0,500));
   showWindow();
-  send('toast', {type:'error', message:String(error?.message || error)});
+  send('toast', {type:'error', message:localText(String(error?.message || error))});
 }
 
 /**
@@ -3299,7 +3302,7 @@ if (!gotLock) {
       const disp = electronScreen.getPrimaryDisplay();
       const sw = disp.workAreaSize.width;
       const sh = disp.workAreaSize.height;
-      const splashW = 480, splashH = 360;
+      const splashW = 480, splashH = Math.min(430, sh - 24);
       splashWin = new BrowserWindow({
         width: splashW, height: splashH,
         x: Math.round((sw - splashW) / 2),
@@ -3316,7 +3319,9 @@ if (!gotLock) {
       // 用 screen-saver 级别确保不被模拟器窗口盖住（之前 alwaysOnTop 默认 level
       // 和 agent 的 SetForegroundWindow 抢 z-order，导致 splash 被顶到后面）
       splashWin.setAlwaysOnTop(true, 'screen-saver');
-      splashWin.loadFile(path.join(__dirname, 'ui', 'splash.html'));
+      splashWin.loadFile(path.join(__dirname, 'ui', 'splash.html'), {
+        query: { locale: normalizeLocale(store.getSettings().uiLocale || app.getLocale()) },
+      });
       splashWin.once('ready-to-show', () => splashWin.show());
       // IPC：版本号、首次运行标记、关闭
       ipcMain.handle('splash:version', () => app.getVersion());
@@ -3333,7 +3338,16 @@ if (!gotLock) {
     }
     // 向 splash 推送进度 / 完成信号（模块级变量，见文件顶部说明）
     splashProgress = (p) => {
-      if (splashWin && !splashWin.isDestroyed()) splashWin.webContents.send('splash:progress', p);
+      if (splashWin && !splashWin.isDestroyed()) {
+        const locale = normalizeLocale(store.getSettings().uiLocale || app.getLocale());
+        let message = p.message == null ? undefined : translateSystem(p.message, locale);
+        // Unknown diagnostic strings remain available in logs; do not leak
+        // untranslated Chinese system copy onto an English/Vietnamese splash.
+        if (message && locale !== 'zh-CN' && /[\u3400-\u9fff]/u.test(message)) {
+          message = locale === 'vi' ? 'Đang chuẩn bị Android…' : 'Preparing Android…';
+        }
+        splashWin.webContents.send('splash:progress', { ...p, locale, message });
+      }
     };
     // 淡出信号只发一次；同时挂一个「保险丝」：splash 自己 2.5 秒内没关掉
     // （渲染进程卡住 / IPC 丢失）就由主进程强关，绝不把启动画面留在桌面上。

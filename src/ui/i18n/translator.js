@@ -14,6 +14,26 @@ function t(value, code) {
   const source = match[2];
   const dict = global.ASI_CATALOGS[normalize(code)] || {};
   if (Object.prototype.hasOwnProperty.call(dict, source)) return match[1] + dict[source] + match[3];
+  // Stable safety errors emitted by the runtime rather than UI catalog keys.
+  const safetyErrors = {
+    'AVD lock is held or stale. Close the owning emulator before starting this Profile.': {
+      en: 'Android Profile is locked. Close Android Emulator and retry. If it is no longer visible, restart Windows; do not delete the Profile.',
+      vi: 'Môi trường Android đang bị khóa. Hãy đóng Android Emulator rồi thử lại. Nếu không thấy tiến trình, khởi động lại Windows; không xóa Profile.',
+      'zh-CN': 'Android 配置文件被锁定。请关闭模拟器后重试；若无法找到进程，请重启 Windows，不要删除配置文件。'
+    },
+    'Close the emulator that owns this AVD lock. Restart Windows if its process is no longer visible.': {
+      en: 'Close the emulator holding the lock. If it is no longer visible, restart Windows. Do not delete the Profile.',
+      vi: 'Đóng trình giả lập đang giữ khóa. Nếu không còn thấy tiến trình, hãy khởi động lại Windows. Không xóa Profile.',
+      'zh-CN': '请关闭持有锁的模拟器。若无法找到进程，请重启 Windows，不要删除配置文件。'
+    },
+    'Another Android emulator is running. Close it before starting this Profile.': {
+      en: 'Another Android emulator is running. Close it before starting this Profile.',
+      vi: 'Một trình giả lập Android khác đang chạy. Hãy đóng trình giả lập đó trước khi khởi động Profile này.',
+      'zh-CN': '另一个 Android 模拟器正在运行。请先关闭它，再启动此配置文件。'
+    }
+  };
+  if (Object.prototype.hasOwnProperty.call(safetyErrors, source))
+    return match[1] + safetyErrors[source][normalize(code)] + match[3];
   if (normalize(code) === 'zh-CN') return raw;
   const time = source.match(/^(\d+)\s*(分钟|小时|天)前$/);
   if (time) {

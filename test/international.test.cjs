@@ -453,3 +453,49 @@ test('runtime boot, recovery and shortcut progress are translated for English an
  assert.equal(t('Fossify Calculator','vi'),'Fossify Calculator');
  assert.equal(t('应用自定义名称','en'),'应用自定义名称');
 });
+
+
+test('splash selects EN/VI/ZH before showing first-run copy', async () => {
+  const vm=require('node:vm');
+  const source=fs.readFileSync(path.join(root,'src/ui/splash.js'),'utf8');
+  for (const [locale, expected] of [['en','Android apps on Windows'],['vi','Chạy ứng dụng Android trên Windows'],['zh-CN','Windows 上的安卓应用运行器']]) {
+    const elements={};
+    const make=()=>({textContent:'',children:[],hidden:false,style:{},appendChild(child){this.children.push(child);}});
+    const document={documentElement:{},getElementById:id=>elements[id]||(elements[id]=make()),createElement:make};
+    const window={location:{search:'?locale='+locale},apkstartSplash:{version:async()=> '1.0.0-rc.2',isFirstRun:async()=>true,bundled:async()=>false}};
+    vm.runInNewContext(source,{window,document,URLSearchParams,setTimeout});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(document.documentElement.lang,locale);
+    assert.equal(elements.tagline.textContent,expected);
+    assert.equal(elements.firstRun.hidden,false);
+    if(locale!=='zh-CN')assert.doesNotMatch(elements.firstRunTitle.textContent, /[\u3400-\u9fff]/u);
+  }
+  const translator=require('../src/ui/i18n/translator');
+  assert.match(translator.t('AVD lock is held or stale. Close the owning emulator before starting this Profile.','vi'),/bị khóa/);
+});
+test('Windows stale AVD lock recovery preserves data and refuses live/unknown ownership', () => {
+  const os=require('node:os');
+  const {recoverAvdLocks}=require('../src/core/avd-locks');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'asi-avd-lock-'));
+  try {
+    const marker=path.join(dir,'multiinstance.lock');
+    const lock=path.join(dir,'hardware-qemu.ini.lock');
+    fs.writeFileSync(path.join(dir,'userdata-qemu.img'),'profile-data');
+    fs.writeFileSync(marker,'');
+    fs.mkdirSync(lock);
+    fs.writeFileSync(path.join(lock,'pid'),'12345\0');
+    const opts={platform:'win32',isGone:()=>true,isIdle:()=>true};
+    assert.throws(()=>recoverAvdLocks(dir,{...opts,isGone:()=>false}),/AVD lock/);
+    assert.throws(()=>recoverAvdLocks(dir,{...opts,isIdle:()=>false}),/AVD lock/);
+    assert.ok(fs.existsSync(lock));
+    fs.writeFileSync(path.join(dir,'unknown.lock'),'unknown');
+    assert.throws(()=>recoverAvdLocks(dir,opts),/AVD lock/);
+    assert.ok(fs.existsSync(lock));
+    fs.unlinkSync(path.join(dir,'unknown.lock')); // disposable test fixture only
+    const moved=recoverAvdLocks(dir,opts);
+    assert.equal(moved.length,1);
+    assert.equal(fs.readFileSync(path.join(dir,moved[0],'pid'),'utf8'),'12345\0');
+    assert.ok(fs.existsSync(marker));
+    assert.equal(fs.readFileSync(path.join(dir,'userdata-qemu.img'),'utf8'),'profile-data');
+  } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+});

@@ -66,35 +66,32 @@ const adbDevices = (line) => `List of devices attached\n${line}\n`;
     assert.deepEqual(parsePmPaths('Error: package not found'), []);
   });
 
-  await atest('PM 说已装但 APK 文件没了 → isInstalled 返回 false', async () => {
+  function mockInstalled(paths, response, seen = []) {
     const c = Object.create(AdbClient.prototype);
-    c.shell = async (cmd) => {
-      if (cmd.startsWith('pm path')) return 'package:/data/app/~~x/com.foo-1/base.apk';
-      // 文件校验命令：文件丢了，没有 PRESENT 回显
-      return '';
+    c.exec = async args => {
+      assert.deepEqual(args, ['shell','pm','path','com.foo']);
+      return { stdout: paths.map(p => 'package:'+p).join('\n'), stderr: '' };
     };
-    assert.equal(await c.isInstalled('com.foo'), false);
+    c.shell = async cmd => { seen.push(cmd); return response; };
+    return c;
+  }
+  await atest('PM record with missing APK returns false', async () => {
+    assert.equal(await mockInstalled(['/data/app/~~x/com.foo/base.apk'],'__APKSTART_MISSING__').isInstalled('com.foo'), false);
   });
-  await atest('APK 文件真实存在 → isInstalled 返回 true', async () => {
-    const c = Object.create(AdbClient.prototype);
-    c.shell = async (cmd) => {
-      if (cmd.startsWith('pm path')) return 'package:/data/app/~~x/com.foo-1/base.apk';
-      return '__APKSTART_PRESENT__';
-    };
-    assert.equal(await c.isInstalled('com.foo'), true);
+  await atest('All APK files present returns true', async () => {
+    assert.equal(await mockInstalled(['/data/app/~~x/com.foo/base.apk'],'__APKSTART_PRESENT__').isInstalled('com.foo'), true);
   });
-  await atest('多分片有一个丢失 → 判定未安装（启动不了）', async () => {
-    const c = Object.create(AdbClient.prototype);
+  await atest('Missing split returns false and checks every split', async () => {
     const seen = [];
-    c.shell = async (cmd) => {
-      if (cmd.startsWith('pm path')) {
-        return 'package:/data/app/~~x/com.foo/base.apk\npackage:/data/app/~~x/com.foo/split.apk';
-      }
-      seen.push(cmd);
-      return ''; // 两个 [ -s ] 都失败
-    };
+    const c = mockInstalled(['/data/app/~~x/com.foo/base.apk','/data/app/~~x/com.foo/split.apk'],'__APKSTART_MISSING__',seen);
     assert.equal(await c.isInstalled('com.foo'), false);
-    assert.ok(seen.some((s) => s.includes('/data/app/~~x/com.foo/split.apk')), '校验命令要覆盖每个分片');
+    assert.ok(seen.some(s=>s.includes('/data/app/~~x/com.foo/split.apk')));
+  });
+  await atest('Empty or interrupted file check must not trigger reinstall', async () => {
+    const c = mockInstalled(['/data/app/~~x/com.foo/base.apk'],'');
+    await assert.rejects(c.isInstalled('com.foo'), /unexpected response/);
+    c.shell = async () => { throw Error('device offline'); };
+    await assert.rejects(c.isInstalled('com.foo'), /device offline/);
   });
 
   console.log('\n[快照保存守卫]');
