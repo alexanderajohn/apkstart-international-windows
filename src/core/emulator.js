@@ -1375,13 +1375,13 @@ class EmulatorEngine {
    * 最后一个应用窗口关闭时触发；关机前若还没来得及存，也会补一次。
    */
   async saveSnapshotNow(adbPath, { timeout = 45000 } = {}) {
-    if (!adbPath || this.settings?.engine?.keepSnapshot === false) return false;
+    if (!adbPath || this.settings?.engine?.keepSnapshot === false || this.snapshotWorthSaving === false) return false;
     if (this._snapshotWrite) return this._snapshotWrite;
     const marker = this.snapshotMarker();
     const generation = this._snapshotGeneration;
     this._snapshotWrite = (async () => {
       const ok = await this._saveViaAdb(adbPath, {timeout});
-      if (!ok || marker !== this.snapshotMarker() || generation !== this._snapshotGeneration ||
+      if (!ok || this.snapshotWorthSaving === false || marker !== this.snapshotMarker() || generation !== this._snapshotGeneration ||
           !this.hasSnapshot({ignoreMarker:true})) return false;
       fs.rmSync(marker,{force:true});
       return true;
@@ -1400,7 +1400,7 @@ class EmulatorEngine {
     const arm = (ms) => {
       this._snapTimer = setTimeout(async () => {
         this._snapTimer = null;
-        if (!this.running()) return;
+        if (!this.running() || this.snapshotWorthSaving === false) return;
         if (!isIdle()) { arm(15000); return; }
         // 磁盘余量不够写快照（内存大小 + 1GB 余量）就跳过：硬写只会把磁盘写满，
         // 进而让下一次开机直接失败。快照只影响启动速度，不写也不影响数据。
@@ -1512,14 +1512,18 @@ class EmulatorEngine {
     const id = profiles.currentId();
     try {
       const owner = readOwner(profiles, id);
+      // Verify the recorded boot before probing windows, and again before saving.
+      await verifyOwner(client, profiles, id, owner);
       if (!(await this._adbGuestHealthy(client))) {
-        this.log('Skipping snapshot: Android debugging, boot or Package Manager is not ready.');
+        this.log('Skipping snapshot: Android debugging, boot, Package Manager or System UI is not ready.');
         return false;
       }
       await verifyOwner(client, profiles, id, owner);
-      if (profiles.currentId() !== id || this.serial !== client.serial) return false;
+      if (profiles.currentId() !== id || this.serial !== client.serial || this.snapshotWorthSaving === false) return false;
       const result = await client.exec(['emu', 'avd', 'snapshot', 'save', SNAPSHOT_NAME], { timeout });
-      return !/^\s*KO(?:\s|:|$)/im.test(result.stdout + '\n' + result.stderr);
+      const response=String(result.stdout||'')+'\n'+String(result.stderr||'');
+      // A silent/unknown response must not clear the stale marker.
+      return !/^\s*KO(?:\s|:|$)/im.test(response) && /^\s*OK\s*$/im.test(String(result.stdout||''));
     } catch (error) {
       this.log('Snapshot save did not complete: ' + error.message);
       return false;

@@ -100,6 +100,8 @@ test('snapshot save requires a responsive package manager and the recorded boot 
     port: 5554, log() {}, snapshotMarker: () => marker, hasSnapshot: () => true
   });
   let state = 'device', pm = '1', currentBoot = boot, reply = 'OK';
+  let windows = 'mCurrentFocus=Window{123 u0 com.android.launcher3/.Launcher}';
+  let healthProbes=0;
   let checkedClient, writes = 0;
   t.mock.method(AdbClient.prototype, 'deviceState', async () => state);
   t.mock.method(AdbClient.prototype, 'exec', async function(args, opts) {
@@ -113,6 +115,7 @@ test('snapshot save requires a responsive package manager and the recorded boot 
     }
     if (cmd === 'emu avd name') return { stdout: 'apkstart\nOK' };
     if (cmd === 'shell cat /proc/sys/kernel/random/boot_id') return { stdout: currentBoot };
+    if (cmd === 'shell dumpsys window') {assert.equal(opts.timeout,12000);healthProbes++;return {stdout:windows};}
     assert.equal(cmd, 'emu avd snapshot save apkstart');
     assert.equal(this, checkedClient);
     writes++;
@@ -124,12 +127,24 @@ test('snapshot save requires a responsive package manager and the recorded boot 
   }
   pm = '1\npackage:/system/framework/framework-res.apk';
   state = 'unauthorized'; assert.equal(await save(), false); state = 'device';
+  const probesBefore=healthProbes;
   currentBoot = randomUUID(); assert.equal(await save(), false); currentBoot = boot;
+  assert.equal(healthProbes,probesBefore,'foreign boot must not be inspected');
+  const healthy=windows;
+  for(windows of ['', 'mCurrentFocus=null', healthy+'\nWindow #6 Window{345 u0 Application Not Responding: com.android.systemui}:']){
+    assert.equal(await save(),false);
+    assert.equal(fs.readFileSync(marker,'utf8'),'keep');
+  }
+  windows=healthy;
+  engine.snapshotWorthSaving=false;
+  assert.equal(await save(),false);
+  engine.snapshotWorthSaving=true;
   assert.equal(writes, 0);
   reply = 'KO: snapshot refused'; assert.equal(await save(), false);
+  reply = ''; assert.equal(await save(), false);
   assert.equal(fs.readFileSync(marker, 'utf8'), 'keep');
   reply = 'OK'; assert.equal(await save(), true);
-  assert.equal(writes, 2);
+  assert.equal(writes, 3);
   assert.equal(fs.existsSync(marker), false);
 });
 

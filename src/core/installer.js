@@ -424,6 +424,20 @@ class Installer {
       err.needsSetup = rt.needsSetup;
       throw err;
     }
+    // Verify the selected guest before any beforeStart callback can modify it.
+    // An intentional orientation restart can create a new boot, so bind again
+    // after the callback returns rather than reusing the old owner's boot ID.
+    const verifyLaunchTarget=async()=>{
+      assertProfileUnchanged(expectedProfileId,()=>store.profiles.currentId());
+      if(rt.engine==='emulator'){
+        const owner=readOwner(store.profiles,expectedProfileId);
+        await verifyOwner(rt.client,store.profiles,expectedProfileId,owner);
+        return owner;
+      }
+      await assertProfileGuest({expectedProfileId,getProfileId:()=>store.profiles.currentId(),client:rt.client,serial:rt.client?.serial,engine:rt.engine});
+      return null;
+    };
+    let owner=await verifyLaunchTarget();
     // 分辨率要在拉起应用之前改，避免 wm size 触发配置变更把刚启动的 Activity 重建
     if (beforeStart) {
       // An orientation restart may have invalidated the previous ADB client.
@@ -432,8 +446,8 @@ class Installer {
       // beforeStart 可以返回一个新的 rt（重启运行时后旧 client 已失效），
       // 后续全部用新的。不返回就继续用原来的。
       if (replaced && replaced.client) rt = replaced;
+      owner=await verifyLaunchTarget();
     }
-    const owner=rt.engine==='emulator'?readOwner(store.profiles,expectedProfileId):null;
     const checkGuest=()=>owner?verifyOwner(rt.client,store.profiles,expectedProfileId,owner):assertProfileGuest({expectedProfileId,getProfileId:()=>store.profiles.currentId(),client:rt.client,serial:rt.client?.serial,engine:rt.engine});
     await checkGuest();
     const nativeDisplay=store.getSettings().display?.windowEmbed===false;
@@ -441,7 +455,11 @@ class Installer {
     if(inspectUi){
       onMark('checking Android window and input readiness');
       const health=await waitGuestUi(rt.client,{checkGuest,timeoutMs:60000,onDiagnostic:onLog});
-      if(!health.ready){this.runtime.emulator.snapshotWorthSaving=false;throw Error(health.error);}
+      if(!health.ready){
+        this.runtime.emulator.snapshotWorthSaving=false;
+        this.runtime.emulator.invalidateSnapshot();
+        throw Error(health.error);
+      }
       onMark('Android interactive readiness confirmed');
     }
     // 清掉旧版本可能残留在 /data 里的 wm size / density 覆盖与自动旋转设置。
@@ -594,6 +612,7 @@ class Installer {
       const health=await waitGuestUi(rt.client,{pkg,checkGuest,timeoutMs:45000,onDiagnostic:onLog,allowPermissionPrompt:true});
       if(health.status==='blocked'){
         this.runtime.emulator.snapshotWorthSaving=false;
+        this.runtime.emulator.invalidateSnapshot();
         throw Error(health.error);
       }
       permissionPending=health.status==='permission-pending';
