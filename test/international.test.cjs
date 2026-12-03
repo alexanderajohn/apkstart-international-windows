@@ -246,15 +246,27 @@ test('candidate inventory detects a same-size file replacement',async t=>{
 test('app window labels and accessible controls use the selected language and current window state', () => {
   const vm = require('node:vm');
   const elements = new Map();
-  const document = {documentElement:{},addEventListener(){},getElementById(id){
-    if (!elements.has(id)) elements.set(id,{addEventListener(){},setAttribute(key,value){this[key]=value;}});
+  const document = {documentElement:{},body:{style:{}},addEventListener(){},getElementById(id){
+    if (!elements.has(id)) {
+      const classes = new Set();
+      elements.set(id,{
+        style:{},classList:{add:name=>classes.add(name),remove:name=>classes.delete(name),contains:name=>classes.has(name)},
+        addEventListener(){},setAttribute(key,value){this[key]=value;}
+      });
+    }
     return elements.get(id);
   }};
   let update;
   const window = {ASI_CATALOGS:dict,addEventListener(){},apkstart:{shell:{
     onState(fn){update=fn;},state:async()=>null,
   }}};
-  const ctx=vm.createContext({window,document});
+  const timers=new Map();
+  let nextTimer=0;
+  const ctx=vm.createContext({window,document,
+    setTimeout(fn){const id=++nextTimer;timers.set(id,fn);return id;},
+    clearTimeout(id){timers.delete(id);}
+  });
+  const advanceTimers=()=>{for(const [id,fn] of [...timers]){timers.delete(id);fn();}};
   for (const file of ['i18n/translator.js','shell.js'])
     vm.runInContext(fs.readFileSync(path.join(root,'src/ui',file),'utf8'),ctx);
   for (const [locale,max,restore] of [['en','Maximize','Restore window'],['vi','Phóng to','Khôi phục cửa sổ'],['zh-CN','最大化','还原窗口']]) {
@@ -265,6 +277,25 @@ test('app window labels and accessible controls use the selected language and cu
     assert.equal(elements.get('btnMax').title,restore);
     assert.equal(elements.get('appName').textContent,'Fossify Calculator');
   }
+  // A stale fade-out timer must never hide the new boot overlay after a
+  // rotation/restart (the previous shell could remain permanently black).
+  const boot=elements.get('boot');
+  update({locale:'vi',label:'Fossify Calculator',ready:true});
+  assert.equal(boot.classList.contains('out'),true);
+  assert.equal(timers.size,1);
+  update({locale:'vi',label:'Fossify Calculator',ready:false,tip:'正在启动安卓运行时…'});
+  assert.equal(timers.size,0);
+  advanceTimers();
+  assert.equal(boot.style.display,'');
+  assert.equal(boot.classList.contains('out'),false);
+  update({locale:'vi',label:'Fossify Calculator',ready:true});
+  update({locale:'vi',label:'Fossify Calculator',ready:true,maximized:true});
+  assert.equal(timers.size,1);
+  advanceTimers();
+  assert.equal(boot.style.display,'none');
+  update({locale:'vi',label:'Fossify Calculator',ready:false});
+  assert.equal(boot.style.display,'');
+  assert.equal(boot.classList.contains('out'),false);
 });
 
 test('Store packaging cannot stage under the upstream publisher or sign a test certificate', t => {

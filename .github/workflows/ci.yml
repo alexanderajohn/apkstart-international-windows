@@ -52,6 +52,25 @@ jobs:
             Write-Host "PowerShell syntax OK: $file"
           }
 
+      - name: Compile desktop smoke Win32 helpers without running the desktop test
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $tokens=$null
+          $errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath 'scripts/asi/windows-shell-smoke.ps1').Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw 'Desktop smoke script has syntax errors' }
+          $sources=@($ast.FindAll({
+            param($node)
+            $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+            $node.Value -match 'public static class ShellWindowState'
+          },$true))
+          if ($sources.Count -ne 1) { throw 'Expected one embedded desktop helper source' }
+          Add-Type -TypeDefinition $sources[0].Value -ErrorAction Stop
+          Write-Host 'DESKTOP_HELPER_COMPILE_OK'
+          node --check scripts/asi/owned-desktop-check.cjs
+          if ($LASTEXITCODE -ne 0) {throw 'Desktop evidence helper syntax failed'}
+
       # Unit tests do not need the Electron binary.
       - name: Install dependencies
         run: npm ci
