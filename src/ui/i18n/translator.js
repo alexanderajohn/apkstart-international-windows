@@ -35,6 +35,8 @@ function t(value, code) {
   if (Object.prototype.hasOwnProperty.call(safetyErrors, source))
     return match[1] + safetyErrors[source][normalize(code)] + match[3];
   if (normalize(code) === 'zh-CN') return raw;
+  const versionTime=source.match(/^(v[^\s·]+[ ]+·[ ]+)(刚刚|\d+\s*(?:分钟|小时|天)前)$/);
+  if(versionTime)return match[1]+versionTime[1]+t(versionTime[2],code)+match[3];
   const time = source.match(/^(\d+)\s*(分钟|小时|天)前$/);
   if (time) {
     const n = Number(time[1]);

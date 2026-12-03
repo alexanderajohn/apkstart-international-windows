@@ -123,7 +123,8 @@ class AppWindow {
    *        等模拟器窗口接上后由 openDetached() 收起。切换应用到另一个方向的 App
    *        需要重启运行时（约 40 秒），这段时间以前屏幕上什么都没有，用户以为崩了。
    */
-  open(o) {
+  async open(o) {
+    if(this._parkingTask)await this._parkingTask;
     const { pkg, label, iconPath, portrait, fullscreen, detached } = o;
     this.detachedMode = !!detached;
     this._showWhileWaiting = !!o.showWhileWaiting;
@@ -139,7 +140,7 @@ class AppWindow {
       }
       return this.win;
     }
-    this.close({ keepApp: true });
+    await this.close({ keepApp: true });
 
     this.pkg = pkg;
     // 记住原始图标文件路径：独立窗口模式下要把它设给模拟器原生窗口（Win32
@@ -229,9 +230,11 @@ class AppWindow {
       if (pkg && this._onCloseApp) {
         try { this._onCloseApp(pkg); } catch (_) { /* ignore */ }
       }
-      Promise.resolve(this.agent && this.agent.park()).catch(() => {}).then(() => {
+      const task=Promise.resolve(this.agent && this.agent.park()).catch(() => {}).then(() => {
         if (this._closedCb) this._closedCb(pkg);
       });
+      this._parkingTask=task;
+      task.finally(()=>{if(this._parkingTask===task)this._parkingTask=null;});
     });
     // 只在「应用窗口真正处于前台」且至少一项鼠标映射开启时装全局钩子；
     // 失焦/关闭立即卸载，绝不让 ApkStart 在后台拖慢整个系统的鼠标。
@@ -585,7 +588,7 @@ class AppWindow {
    * 用户桌面上就会凭空多出一个 "Android Emulator - apkstart5554" 的黑窗。
    */
   close({ keepApp = false } = {}) {
-    if (!this.isOpen) return;
+    if (!this.isOpen) return this._parkingTask || Promise.resolve();
     const win = this.win;
     const pkg = this.pkg;
     this._syncHook(false);
@@ -600,7 +603,10 @@ class AppWindow {
       this._closing = false;
       if (this._closedCb) this._closedCb(pkg);
     };
-    Promise.resolve(this.agent && this.agent.park()).catch(() => {}).then(done, done);
+    const task=Promise.resolve(this.agent && this.agent.park()).catch(() => {}).then(done, done);
+    this._parkingTask=task;
+    task.finally(()=>{if(this._parkingTask===task)this._parkingTask=null;});
+    return task;
   }
 
   onCloseApp(cb) { this._onCloseApp = cb; }

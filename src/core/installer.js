@@ -421,7 +421,9 @@ class Installer {
     }
     // 分辨率要在拉起应用之前改，避免 wm size 触发配置变更把刚启动的 Activity 重建
     if (beforeStart) {
-      const replaced = await beforeStart(rt).catch((e) => { onLog(`显示适配跳过：${e.message}`); return null; });
+      // An orientation restart may have invalidated the previous ADB client.
+      // Propagate failure rather than attempting to launch in an unknown guest.
+      const replaced = await beforeStart(rt);
       // beforeStart 可以返回一个新的 rt（重启运行时后旧 client 已失效），
       // 后续全部用新的。不返回就继续用原来的。
       if (replaced && replaced.client) rt = replaced;

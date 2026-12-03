@@ -47,7 +47,7 @@ function Unregister-App {
     node -e "require('./src/core/assoc').unregisterAssociation()"
     if ($LASTEXITCODE -ne 0) {throw 'Unregister failed'}
 }
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing
 Add-Type -TypeDefinition @'
 using System;
 using System.Text;
@@ -87,6 +87,18 @@ public static class ShellWindowState {
   [StructLayout(LayoutKind.Sequential)] private struct Point { public int x,y; }
   [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h,out Rect r);
   [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+  public static bool FocusForCapture(IntPtr h) {
+    SetForegroundWindow(h); return GetForegroundWindow()==h;
+  }
+  public static int[] CaptureBounds(IntPtr h) {
+    Rect r; if (!GetWindowRect(h,out r)) return null;
+    return new int[]{r.left,r.top,r.right-r.left,r.bottom-r.top};
+  }
+  public static bool OwnsPoint(IntPtr h,int x,int y) {
+    var hit=WindowFromPoint(new Point{x=x,y=y});
+    return hit==h || IsChild(h,hit);
+  }
   [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point p);
   [DllImport("user32.dll")] private static extern bool IsChild(IntPtr parent, IntPtr child);
   [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
@@ -201,6 +213,43 @@ function Open-Apk([string]$Name, [string]$Source, [string]$Package, [string]$Pro
 if ($InstallLiveApk) {
     $report = [ordered]@{revision=$env:GITHUB_SHA; fixture=$Fixture; phases=@(); complete=$false}
     $reportPath = Join-Path $env:RUNNER_TEMP 'desktop-evidence.json'
+}
+function Assert-RenderedCalculator([IntPtr]$Handle,[string]$Phase) {
+    # Capture only the owned fixture's interior in this disposable hosted desktop.
+    # A visible HWND and topResumedActivity alone do not prove pixels are rendered.
+    $file=Join-Path $env:RUNNER_TEMP ('desktop-calculator-'+$Phase+'.png')
+    for ($attempt=0;$attempt -lt 12;$attempt++) {
+        $null=[ShellWindowState]::FocusForCapture($Handle)
+        Start-Sleep -Milliseconds 500
+        if (![ShellWindowState]::FocusForCapture($Handle)) {continue}
+        $b=[ShellWindowState]::CaptureBounds($Handle)
+        if (!$b -or $b[2] -lt 200 -or $b[3] -lt 300) {continue}
+        $x=[int]($b[0]+$b[2]*0.12); $y=[int]($b[1]+$b[3]*0.20)
+        $w=[int]($b[2]*0.76); $h=[int]($b[3]*0.70)
+        if (![ShellWindowState]::OwnsPoint($Handle,($x+[int]($w/2)),($y+[int]($h/2)))) {continue}
+        $bitmap=[System.Drawing.Bitmap]::new($w,$h)
+        $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $graphics.CopyFromScreen($x,$y,0,0,$bitmap.Size)
+            $bitmap.Save($file,[System.Drawing.Imaging.ImageFormat]::Png)
+            $bright=0; $total=0; $min=255; $max=0
+            $colors=[System.Collections.Generic.HashSet[string]]::new()
+            for($i=1;$i -le 24;$i++) {
+                for($j=1;$j -le 24;$j++) {
+                    $pixel=$bitmap.GetPixel([int]($i*$w/25),[int]($j*$h/25))
+                    $luma=[int](($pixel.R+$pixel.G+$pixel.B)/3)
+                    if($luma -gt 40){$bright++}
+                    $total++; $min=[Math]::Min($min,$luma); $max=[Math]::Max($max,$luma)
+                    $null=$colors.Add(('{0}-{1}-{2}' -f [int]($pixel.R/32),[int]($pixel.G/32),[int]($pixel.B/32)))
+                }
+            }
+            if($bright -ge [Math]::Ceiling($total*0.05) -and ($max-$min) -ge 35 -and $colors.Count -ge 3) {
+                Write-Host "Rendered calculator frame ${Phase}: $bright/$total bright samples, $($colors.Count) color bins"
+                return
+            }
+        } finally { $graphics.Dispose(); $bitmap.Dispose() }
+    }
+    throw "Calculator window is black, flat, occluded or could not be captured ($Phase)"
 }
 function Save-DesktopPhase([string]$Name) {
     $report.phases += $Name
@@ -319,6 +368,10 @@ console.log(id);
         if ($LASTEXITCODE -ne 0 -or !$activity) {throw "$pkg did not reach the foreground"}
         $report.activity = @($activity)[0].Line.Trim()
         Save-DesktopPhase 'Observed installed Android Activity in the foreground'
+        if ($FreshRuntime -and $Fixture -eq 'calculator') {
+            Assert-RenderedCalculator $handle 'open'
+            Save-DesktopPhase 'Verified non-black calculator desktop content after launch'
+        }
         if ($FreshRuntime) {
             Invoke-AppButton $handle $uiText.close
             $deadline=[datetime]::UtcNow.AddSeconds(45)
@@ -345,6 +398,10 @@ console.log(id);
             $activity=& $adb -s $after.serial shell dumpsys activity activities | Select-String ('topResumedActivity.*'+[regex]::Escape($pkg)+'/')
             if ($LASTEXITCODE -ne 0 -or !$activity) {throw 'Reopened app is not in the foreground'}
             Save-DesktopPhase 'Closed and reopened the installed Android app from the original shortcut'
+            if($Fixture -eq 'calculator') {
+                Assert-RenderedCalculator $reopened[0] 'reopen'
+                Save-DesktopPhase 'Verified non-black calculator desktop content after reopen'
+            }
             node scripts/asi/live-package-recovery.cjs $adb $profileId $pkg $src $inputApk.hash
             if ($LASTEXITCODE -ne 0) {throw 'Live package recovery regression failed'}
             Save-DesktopPhase 'Verified absent and delayed package paths with real APK digest checks'

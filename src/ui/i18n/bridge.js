@@ -8,7 +8,7 @@ try { locale = util.normalize(localStorage.getItem(localeKey) || navigator.langu
 const originalText = new WeakMap(), originalAttrs = new WeakMap();
 let busy = false, queued = false;
 function translateText(node) {
-  if (!node.parentElement || node.parentElement.closest('script,style,svg,code,pre,textarea,[data-asi-no-translate],.app-name,.card .name')) return;
+  if (!node.parentElement || node.parentElement.closest('script,style,svg,code,pre,textarea,[data-asi-no-translate],.app-name,.card[data-pkg] .name')) return;
   const value = node.nodeValue;
   let record = originalText.get(node);
   if (!record || record.rendered !== value) record = {source:value, rendered:value};

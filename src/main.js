@@ -499,12 +499,18 @@ async function restartForOrientation(landscape, { reloadApp = true } = {}) {
  */
 async function attachAppWindow() {
   if (!appWin || !appWin.isOpen) return false;
-  const embedMode = displaySettings().windowEmbed !== false;
+  const embedMode = !appWin.detachedMode;
   if (!embedMode) {
     // 独立窗口不需要标题栏里那块区域了，直接让模拟器窗口自己露出来
     return appWin.openDetached().catch(() => false);
   }
-  return appWin.embed().catch(() => false);
+  const attached=await appWin.embed().catch(() => false);
+  if(attached)return true;
+  // Recover a confirmed SetParent/attachment failure using the existing native
+  // window route for this session only. Do not change the stored preference.
+  appLog('Embedded display attach failed; attempting native window: '+String(appWin.lastEmbedError || 'unknown').slice(0,300));
+  appWin.detachedMode=true;
+  return appWin.openDetached().catch(() => false);
 }
 
 /**
@@ -551,7 +557,7 @@ async function openAppWindow(pkg, tip) {
   const label = (rec && rec.label) || pkg;
   // 先把这个应用的身份切过去，再开窗口：任务栏才会沿用快捷方式里那个应用的图标
   setAumid(shortcutIdentity(pkg,store.profiles.currentId()).aumid);
-  appWin.open({
+  await appWin.open({
     locale:store.getSettings().uiLocale || app.getLocale(),
     pkg,
     label,
@@ -586,7 +592,7 @@ async function toggleDisplayMode() {
   if (appWin && appWin.isOpen) {
     // 独立窗口模式下画面在模拟器原生窗口里，maximize 壳窗口毫无视觉效果，
     // 走 appWin.toggleMaximize 才会把模拟器窗口铺满/还原。
-    if (displaySettings().windowEmbed === false) {
+    if (appWin.detachedMode) {
       appWin.toggleMaximize().catch(() => {});
     } else if (full) appWin.win.maximize();
     else appWin.win.unmaximize();
@@ -945,6 +951,7 @@ async function runInstall(filePath, {openAfterInstall = false} = {}) {
     send('toast', { type: 'info', message: '已有安装任务在进行，请等它装完。' });
     return { ok: false, error: '已有安装任务在进行' };
   }
+  if (launchInFlight) throw Error('Finish the active app launch before installing another APK.');
   installBusy = filePath;
   try {
     const profileId=store.profiles.currentId();
@@ -1116,6 +1123,7 @@ async function runLaunch(pkg) {
     await launchInFlight.promise.catch(() => {});
   }
   if (store.profileSwitching || store.profiles.currentId() !== selected) throw Error('Android Profile changed while waiting to launch');
+  if (installBusy || backupBusy) throw Error('Profile is busy');
   const entry = { pkg };
   entry.promise = runtime.withApkOperation(() => launchOne(pkg)).finally(() => {
     if (launchInFlight === entry) launchInFlight = null;
@@ -1129,7 +1137,6 @@ async function launchOne(pkg) {
   const mark = (s) => appLog(`launch ${pkg} ${s} +${Date.now() - t0}ms`);
   // 「提前接画面」的状态：进程一出现就接，但最终成败要等回调回来才知道。
   // 放在函数作用域，供后面的最终判定使用。
-  let pendingAttach = null;
   appLog(`launch start ${pkg}`);
   try {
     // 0) 先把管理窗口收起来，再去开应用窗口。
@@ -1155,35 +1162,9 @@ async function launchOne(pkg) {
       // 那 4 秒对稳定性有意义，但用户看到的是「点了没反应」；先让他看到应用在加载，
       // 观感差别很大（实测点开到出画面 7.2s → 约 3s）。
       // 这里故意不 await：接画面和存活判定并行，谁先完成都不影响另一边。
-      onAppUp: () => {
-        if (pendingAttach) return;
-        mark('app up (提前接画面)');
-        pendingAttach = attachAppWindow()
-          .then((ok) => {
-
-            mark(`early attach=${ok}`);
-            // 画面已接到用户眼前 → 开机动画可以淡出了。
-            // 放在这里而不是 launch ok 之后，是因为 early attach 时模拟器窗口
-            // 已经 show 出来了；如果等 launch ok（还要再等 4 秒存活确认），
-            // splash 和模拟器窗口会同时可见好几秒，用户看到 splash 被「顶上去」。
-            if (ok && typeof splashDone === 'function') splashDone();
-            return ok;
-          })
-          .catch(() => false);
-        // 应用刚起来时 Activity 还在重建，会按自己声明的方向（portrait）再转一次，
-        // 把刚锁好的方向覆盖掉 —— 这就是「平板/横屏模式下画面总是 90 度躺着」。
-        // 等它稳定后补一次方向自愈（读 init/cur，只有真躺倒才写）。
-        setTimeout(() => {
-          runtime._healOrientation?.().catch(() => {});
-          // 顺带记下这个应用真正的方向（清单里全是 sensor 的应用只能这样学）
-          learnAppOrientation(pkg).catch(() => {});
-        }, 1800);
-      },
-      // 启动前先把面板方向校正到设置要求的那个。
-      // 横屏只能靠物理面板（hw.lcd.width/height 互换）+ 重启实现，而这一项是在
-      // 开机时写进 config.ini 的。如果用户改了「横屏」设置、但虚拟机还以竖屏面板
-      // 跑着（预热的场景很常见），光靠 wm size / wm user-rotation 只会让画面躺倒。
-      // 所以这里发现不一致就先重启一次，reloadApp=false 让下面照常启动应用。
+      // Do not attach a partially initialized window just because a PID exists.
+      // The installer's launch result must be confirmed before exposing the display.
+      onAppUp: () => { mark('app process appeared; waiting for launch validation'); },
       beforeStart: async (rt) => {
         mark('engine ready');
         // 面板方向必须和应用自己的声明方向一致，否则 Android 只会给一个信箱式
@@ -1199,9 +1180,10 @@ async function launchOne(pkg) {
           // restartForOrientation 重启运行时后返回新的 rt（旧 client 已失效）。
           // 把它返回给 installer.launch，后续的 resetDisplayOverrides / startApp
           // 都用新 client，否则全部静默失败（catch 吞掉，应用起不来画面）。
-          const newRt = await restartForOrientation(wantLand, { reloadApp: false }).catch(() => null);
+          const newRt = await restartForOrientation(wantLand, { reloadApp: false });
+          if (!newRt?.ok) throw Error('Android orientation restart failed. Retry from Runtime Manager.');
           mark('orientation fixed');
-          if (newRt && newRt.ok) return newRt;
+          return newRt;
         }
         appWin.setState({ tip: '正在打开应用…' });
         // 沉浸式 + 关动画 + 收起锁屏：只做一次，之后每次启动都秒进
@@ -1216,7 +1198,7 @@ async function launchOne(pkg) {
     // 2) 应用真的活下来了，才把画面接到用户眼前（否则用户会看到闪一下的桌面/崩溃页）
     // 但如果 onAppUp 已经把画面接上了（提前接管），这里只做一次「确认」，不重复接 ——
     // 重复接在独立窗口模式下会把刚摆好的窗口再隐藏/显示一遍，画面会闪。
-    const embedded = (pendingAttach && await pendingAttach) || await attachAppWindow();
+    const embedded = await attachAppWindow();
     if (!embedded) {
       appLog('Display attach failed: '+String(appWin.lastEmbedError || 'unknown').slice(0,300));
       throw Error('Android started, but its display window could not be attached. Reopen the app window.');
@@ -1224,14 +1206,14 @@ async function launchOne(pkg) {
     // 日志措辞要分清两种模式：独立窗口模式下 embedded=true 的意思是
     // 「画面已经接到用户眼前（在模拟器原生窗口里）」，而不是「嵌进我们的窗口」。
     // 否则看日志的人会以为设置没生效。
-    const attachMode = displaySettings().windowEmbed === false ? 'detached' : 'embed';
+    const attachMode = appWin.detachedMode ? 'detached' : 'embed';
     if (!embedded) appLog(`attach failed (${attachMode}): ${appWin.lastEmbedError || 'unknown'}`);
     mark(`${attachMode}=${embedded}`);
     // 嵌入完成后把窗口从别的窗口底下抬出来。否则上层窗口（浏览器等）会盖住安卓画面，
     // 用户看到的是「黑屏 / 画面没填满」，鼠标也点不到应用（全被上层窗口吃掉）。
     // 短暂 topmost 再立刻撤销，只借用一次置顶把 Z 序抬到最前，不会长期霸占顶层。
     // 独立窗口模式跳过：那时画面在模拟器自己的窗口里，把空壳窗口显示出来只会挡住它。
-    const detachedMode = displaySettings().windowEmbed === false;
+    const detachedMode = appWin.detachedMode;
     if (appWin.isOpen && !detachedMode) {
       try {
         appWin.win.show();
@@ -1246,6 +1228,7 @@ async function launchOne(pkg) {
       } catch (_) { /* 窗口可能刚关闭 */ }
     }
     appWin.setState({ ready: true, tip: '' });
+    if (!detachedMode) appWin.scheduleFit(6);
     // 容器会话：环境已经就绪，这里只做「按应用裁剪 + 打开后台轮询」，
     // 不再为这个 App 重新引导一遍 Android。鼠标键位钩子由窗口 focus 事件
     // 按设置决定，失焦即卸载。
@@ -1278,13 +1261,15 @@ async function launchOne(pkg) {
     return { ok: true, embedded };
   } catch (e) {
     appLog(`launch failed ${pkg}: ${e && (e.stack || e.message)}`);
-    try { appWin.close({ keepApp: true }); } catch (_) { /* ignore */ }
+    try { await appWin.close({ keepApp: true }); } catch (_) { /* ignore */ }
+    if (currentAppPkg===pkg) currentAppPkg=null;
+    splashDone();
     // 启动失败也把模拟器窗口继续压住（不要让它以「独立的模拟器窗口」形式露出来），
     // 下次点应用还是走同一条隐藏 → embed 的路径。
     if (winAgent) armAgent(winAgent).catch(() => {});
     showWindow();
-    send('toast', { type: 'error', message: `启动失败：${e.message}` });
-    return { ok: false, error: e.message };
+    send('toast', { type: 'error', message: localText('启动失败')+': '+localText(e.message) });
+    return { ok: false, error: localText(e.message) };
   }
 }
 
@@ -1320,7 +1305,7 @@ function onContainerActive(on) {
 async function stopApp(pkg, opts = {}) {
   const target = pkg || currentAppPkg;
   if (!target) return { ok: false, error: '没有正在运行的应用' };
-  const detached = displaySettings().windowEmbed === false;
+  const detached = !!appWin?.detachedMode;
   try {
     await runtime.endApp(target, { onIdle: (idle) => onContainerActive(idle) }).catch(() => {});
     appLog(`stop ${target}`);
@@ -1332,7 +1317,7 @@ async function stopApp(pkg, opts = {}) {
         try { await appWin.agent.hide(); } catch (_) { /* ignore */ }
       }
       if (appWin && appWin.isOpen) {
-        appWin.close({ keepApp: true });
+        await appWin.close({ keepApp: true });
       }
     }
 
@@ -2023,16 +2008,38 @@ function registerIpc() {
   ipcMain.handle('app:stop', async (_e, pkg, opts = {}) => stopApp(pkg, opts));
 
   async function changePackage(pkg, action) {
-    if (installBusy || backupBusy || store.profileSwitching) throw Error('Profile is busy');
     const id = store.profiles.currentId();
     if (!validPackageName(pkg) || !store.getApp(pkg)) throw Error('Unknown Profile package');
+    const {waitForPackageIdle}=require('./core/package-operation');
+    const blocked=()=>backupBusy||store.profileSwitching;
+    await waitForPackageIdle({
+      profileId:id,getProfileId:()=>store.profiles.currentId(),
+      isBusy:()=>!!(installBusy||launchInFlight),
+      isBlocked:blocked,
+      notify:()=>send('toast',{type:'info',message:localText('Waiting for the current app operation to finish…')})
+    });
+    // Check again after the await. Another IPC request may have acquired the flag.
+    if(id!==store.profiles.currentId()||blocked()||installBusy||launchInFlight)throw Error('Profile is busy');
+    if (!store.getApp(pkg)) return {ok:false,error:'Unknown Profile package'};
     installBusy = true;
     try {
-      const answer = await dialog.showMessageBox(mainWindow, {type:'warning',title:action,
-        message:action+' '+pkg+' ('+id+')?', buttons:['Cancel',action],defaultId:0,cancelId:0});
+      const uninstall=action==='Uninstall';
+      const title=localText(action);
+      const detail=localText(uninstall?'Uninstall this Android app and its saved data? The original APK and Windows shortcuts may remain.':"Clear this Android app's saved data? This cannot be undone.");
+      const answer = await dialog.showMessageBox(mainWindow || undefined, {type:'warning',title,
+        message:detail,detail:pkg+' ('+id+')',buttons:[localText('Cancel'),title],defaultId:0,cancelId:0,noLink:true});
       if (answer.response !== 1) return {ok:false,canceled:true};
-      if (id !== store.profiles.currentId()) throw Error('Profile changed');
-      await installer.changePackage(pkg,id,action==='Uninstall');
+      if (id !== store.profiles.currentId() || blocked()) throw Error('The Profile changed while waiting. Please select the app again.');
+      await runtime.withApkOperation(async()=> {
+        await installer.changePackage(pkg,id,uninstall);
+        // Only close the affected application's window after Android confirms.
+        if(currentAppPkg===pkg) {
+          await appWin?.close({keepApp:true});
+          currentAppPkg=null;
+        }
+        if(runtime.activeApps.includes(pkg))await runtime.endApp(pkg,{onIdle:onContainerActive});
+      });
+      send('apps:changed');
       return {ok:true};
     } finally { installBusy=false; }
   }
@@ -2306,6 +2313,7 @@ function registerIpc() {
     return r.ok ? { ok: true, engine: r.engine } : { ok: false, error: r.error, needsSetup: r.needsSetup };
   });
   ipcMain.handle('runtime:stop', async () => {
+    if (installBusy||launchInFlight||backupBusy||store.profileSwitching)throw Error('Profile is busy');
     await runtime.stop();
     return { ok: true };
   });
@@ -3570,6 +3578,7 @@ if (!gotLock) {
       // 结果「点开」和「预热」抢同一个 AVD 锁，反而更慢。
       setTimeout(async () => {
         try {
+          if(installBusy||launchInFlight||backupBusy||store.profileSwitching)return;
           const env = await runtime.provisioner.checkEnv();
           if (!(env.adb.ok && env.emulator.ok && env.sysimg.ok)) {
             appLog(`prewarm skipped: not ready (adb=${env.adb.ok} emu=${env.emulator.ok} img=${env.sysimg.ok})`);
@@ -3577,7 +3586,9 @@ if (!gotLock) {
           }
           // 开机阶段把模拟器窗口与 qemu 控制台藏起来，用户不该看到任何窗
           // 注意要 await：不等它生效就去 spawn，黑窗一定会露出来。
+          if(installBusy||launchInFlight||backupBusy||store.profileSwitching)return;
           if (winAgent) { try { await armAgent(winAgent); } catch (_) { /* ignore */ } }
+          if(installBusy||launchInFlight||backupBusy||store.profileSwitching)return;
           const t0 = Date.now();
           appLog('prewarm start');
           const r = await runtime.prewarm({ onLog: (m) => appLog(`prewarm ${m}`) });
@@ -3586,7 +3597,7 @@ if (!gotLock) {
             appLog(`prewarm failed: ${r && (r.error || r.skipped)}`);
             // 预热失败也继续压住模拟器窗口：它可能只是慢，过一会儿就起来了，
             // 用户不该因为「预热失败」在桌面上看到一台模拟器。
-            if (winAgent) armAgent(winAgent).catch(() => {});
+            if (winAgent && !launchInFlight && !currentAppPkg && !installBusy) armAgent(winAgent).catch(() => {});
           }
         } catch (e) { appLog(`prewarm error: ${e && e.message}`); /* 预热失败不影响后续正常打开 */ }
       }, 1200).unref?.();
@@ -3690,7 +3701,27 @@ if (!gotLock) {
                   return result;
                 }finally{window.ASI_I18N.setLanguage(initial);document.getElementById('btnCloseSettings')?.click();}
               })()`);
-              fs.writeFileSync(out+'.first-run.json',JSON.stringify(evidence,null,2));
+              const catalogEvidence=await mainWindow.webContents.executeJavaScript(`(async()=>{
+                const original=state.apps, filter=state.filter, initial=window.ASI_I18N.getLanguage();
+                try{
+                  const rows=[];
+                  for(const code of ['vi','en','zh-CN']){
+                    window.ASI_I18N.setLanguage(code);
+                    state.apps=[{package:'org.example.smoke',label:'测试 Calculator',versionName:'1.4.0',lastLaunchAt:Date.now()-70000}];
+                    state.filter='';
+                    renderGrid();showMenu(40,80,'org.example.smoke');
+                    await new Promise(r=>requestAnimationFrame(r));
+                    const name=document.querySelector('.card[data-pkg] .name').textContent;
+                    const values=[document.getElementById('cardAdd').textContent,document.querySelector('.card[data-pkg] .meta').textContent,document.getElementById('ctxmenu').textContent];
+                    if(name!=='测试 Calculator')throw Error('App label was translated');
+                    if(code!=='zh-CN'&&values.some(v=>/[\\u3400-\\u9fff]/u.test(v)))throw Error('Untranslated app catalog/menu '+code+' '+values.join(' | '));
+                    if(code==='vi'&&!values[0].includes('Thêm ứng dụng'))throw Error('Vietnamese Add card missing');
+                    rows.push({code,values});
+                  }
+                  return rows;
+                }finally{hideMenu();state.apps=original;state.filter=filter;renderGrid();window.ASI_I18N.setLanguage(initial);}
+              })()`);
+              fs.writeFileSync(out+'.first-run.json',JSON.stringify({firstRun:evidence,appCatalog:catalogEvidence},null,2));
               console.log('[smoke] FIRST_RUN_I18N_EN_VI_ZH_OK');
             }
             if (process.argv.includes('--setup')) {

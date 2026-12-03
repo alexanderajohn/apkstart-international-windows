@@ -499,3 +499,29 @@ test('Windows stale AVD lock recovery preserves data and refuses live/unknown ow
     assert.equal(fs.readFileSync(path.join(dir,'userdata-qemu.img'),'utf8'),'profile-data');
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });
+
+
+test('app catalog and context menu labels are complete in EN/VI/ZH',()=>{
+  const t=require('../src/ui/i18n/translator').t;
+  const keys=['添加应用','拖入 APK 即可安装','打开应用','关闭应用','创建桌面快捷方式','固定到顶部','取消固定','按键映射…','打开 APK 所在位置','清除应用数据','卸载','Switch to native window and open','Switch to embedded window and open','Profile is busy'];
+  for(const lang of ['en','vi','zh-CN'])for(const key of keys) {
+    assert.ok(dict[lang][key],lang+' '+key);
+    if(lang!=='zh-CN')assert.doesNotMatch(t(key,lang),/[\u3400-\u9fff]/u);
+  }
+  assert.equal(t('v1.4.0 · 1 分钟前','vi'),'v1.4.0 · 1 phút trước');
+  assert.equal(t('v1.4.0 · 1 分钟前','en'),'v1.4.0 · 1 minute ago');
+  const bridge=fs.readFileSync(path.join(root,'src/ui/i18n/bridge.js'),'utf8');
+  assert.ok(bridge.includes('.card[data-pkg] .name'));
+});
+test('package mutation waits for the current operation, but never crosses a Profile switch or backup',async()=>{
+  const {waitForPackageIdle}=require('../src/core/package-operation');
+  let id='default',busy=true,blocked=false,clock=0,notices=0;
+  const opts={profileId:'default',getProfileId:()=>id,isBusy:()=>busy,isBlocked:()=>blocked,notify:()=>notices++,now:()=>clock,pause:async()=>{clock+=250;busy=false;}};
+  await waitForPackageIdle(opts);assert.equal(notices,1);assert.equal(busy,false);
+  busy=true;
+  await assert.rejects(waitForPackageIdle({...opts,pause:async()=>{id='other';}}),/Profile changed/);
+  id='default';blocked=true;
+  await assert.rejects(waitForPackageIdle(opts),/Profile is busy/);
+  blocked=false;
+  await assert.rejects(waitForPackageIdle({...opts,timeoutMs:500,pause:async()=>{clock+=250;}}),/still running/);
+});

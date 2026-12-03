@@ -587,6 +587,17 @@ async function installFiles(paths) {
 
 /* ---------------- 应用操作 ---------------- */
 
+function operationError(error) {
+  const source=String(error?.message || error || 'Operation failed. Export diagnostics for the original error.')
+    .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/,'');
+  const locale=window.ASI_I18N?.getLanguage() || 'en';
+  const translated=window.ASI_I18N?.t(source) || source;
+  if(locale!=='zh-CN' && /[\u3400-\u9fff]/u.test(translated)) {
+    console.error('[operation]',source);
+    return window.ASI_I18N?.t('Operation failed. Export diagnostics for the original error.') || 'Operation failed. Export diagnostics for the original error.';
+  }
+  return translated;
+}
 async function launchApp(pkg) {
   const app = state.apps.find((a) => a.package === pkg);
   state.launchPkg = pkg;
@@ -596,15 +607,17 @@ async function launchApp(pkg) {
     sticky: true,
     spinner: true,
   });
-  const r = await api.launch(pkg);
-  if (r.ok) {
+  let r;
+  try { r = await api.launch(pkg); }
+  catch (e) { r = {ok:false,error:operationError(e)}; }
+  if (r?.ok) {
     // 应用有自己的窗口，主界面自动收起；这里只留一句提示，然后隐藏窗口
     t.update({ title: '已启动', body: '应用正在独立窗口中运行（顶部可旋转屏幕）。', type: 'ok' });
     setTimeout(t.dismiss, 1600);
     setTimeout(() => api.winHide(), 900);
     setTimeout(refreshApps, 1200);
   } else {
-    t.update({ title: '启动失败', body: r.error, type: 'error' });
+    t.update({ title: '启动失败', body: operationError(r?.error), type: 'error' });
     setTimeout(t.dismiss, 6000);
   }
 }
@@ -625,11 +638,13 @@ async function uninstall(pkg) {
   const ok = window.confirm((window.ASI_I18N?.t("确定卸载「{app}」？\n\n应用数据会一并被清除，桌面快捷方式也会被删除。") || "确定卸载「{app}」？\n\n应用数据会一并被清除，桌面快捷方式也会被删除。").replace('{app}', app.label));
   if (!ok) return;
   try {
-    await api.uninstall(pkg);
+    const result=await api.uninstall(pkg);
+    if(result?.canceled)return;
+    if(!result?.ok)throw Error(result?.error || 'Operation failed. Export diagnostics for the original error.');
     toast({ title: '已卸载', body: app.label, type: 'ok' });
     refreshApps();
   } catch (e) {
-    toast({ title: '卸载失败', body: e.message, type: 'error' });
+    toast({ title: '卸载失败', body: operationError(e), type: 'error' });
   }
 }
 
@@ -637,6 +652,8 @@ async function uninstall(pkg) {
 
 const MENU_ITEMS = [
   { key: 'open', label: '打开应用', kbd: 'Enter' },
+  { key:'native',label:'Switch to native window and open' },
+  { key:'embedded',label:'Switch to embedded window and open' },
   // 只在应用真的在运行时才出现（见 showMenu 里的过滤）。
   // 以前完全没有这一项，独立窗口模式下又没有可点的关闭按钮，
   // 应用一起来就关不掉，只能退到托盘退出整个 ApkStart。
@@ -657,7 +674,9 @@ function showMenu(x, y, pkg) {
   state.menuPkg = pkg;
   const app = state.apps.find((a) => a.package === pkg);
   const items = MENU_ITEMS.filter((it) =>
-    !it.onlyRunning || (app && app.running));
+    (!it.onlyRunning || (app && app.running)) &&
+    (it.key!=='native' || state.settings?.display?.windowEmbed!==false) &&
+    (it.key!=='embedded' || state.settings?.display?.windowEmbed===false));
   menu.innerHTML = items.map((it) => {
     if (it.divider) return '<div class="divider"></div>';
     const label = it.key === 'pin' ? (app && app.pinned ? '取消固定' : '固定到顶部') : it.label;
@@ -684,6 +703,13 @@ async function handleMenu(act) {
   if (!app) return;
   switch (act) {
     case 'open': return launchApp(pkg);
+    case 'native':
+    case 'embedded': {
+      try {
+        state.settings=await api.setSettings({display:{windowEmbed:act==='embedded'}});
+        return await launchApp(pkg);
+      } catch(e) {toast({title:'启动失败',body:operationError(e),type:'error'});return;}
+    }
     case 'stop': {
       try {
         const r = await api.stop(pkg);
@@ -711,10 +737,12 @@ async function handleMenu(act) {
         || '清除「{app}」的全部数据？此操作不可撤销。').replace('{app}', app.label);
       if (!window.confirm(question)) return;
       try {
-        await api.clearData(pkg);
+        const result=await api.clearData(pkg);
+        if(result?.canceled)return;
+        if(!result?.ok)throw Error(result?.error || 'Operation failed. Export diagnostics for the original error.');
         toast({ title: '数据已清除', body: app.label, type: 'ok' });
       } catch (e) {
-        toast({ title: '清除失败', body: e.message, type: 'error' });
+        toast({ title: '清除失败', body: operationError(e), type: 'error' });
       }
       return;
     }
