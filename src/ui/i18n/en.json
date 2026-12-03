@@ -619,5 +619,6 @@
   "Clear Android app data": "Clear Android app data",
   "Cancel": "Cancel",
   "Uninstall this Android app and its saved data? The original APK and Windows shortcuts may remain.": "Uninstall this Android app and its saved data? The original APK and Windows shortcuts may remain.",
-  "Clear this Android app's saved data? This cannot be undone.": "Clear this Android app's saved data? This cannot be undone."
+  "Clear this Android app's saved data? This cannot be undone.": "Clear this Android app's saved data? This cannot be undone.",
+  "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android has not confirmed package removal. The app record has been retained; check Android and retry."
 }

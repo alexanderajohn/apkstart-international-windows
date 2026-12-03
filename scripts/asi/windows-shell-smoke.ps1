@@ -99,6 +99,25 @@ public static class ShellWindowState {
     var hit=WindowFromPoint(new Point{x=x,y=y});
     return hit==h || IsChild(h,hit);
   }
+  public static bool ClickOwnedPoint(IntPtr h,int x,int y,bool right) {
+    if (!IsWindow(h) || !OwnsPoint(h,x,y) || !SetCursorPos(x,y)) return false;
+    mouse_event(right?8u:2u,0,0,0,UIntPtr.Zero);
+    mouse_event(right?16u:4u,0,0,0,UIntPtr.Zero);
+    return true;
+  }
+  public static string ChildLayout(IntPtr h) {
+    var s=new StringBuilder();
+    EnumChildWindows(h,delegate(IntPtr c,IntPtr unused){
+      Rect r;
+      if (GetWindowRect(c,out r)) {
+        uint pid; GetWindowThreadProcessId(c,out pid);
+        s.AppendFormat("class={0} pid={1} visible={2} rect={3},{4},{5},{6}\n",
+          WindowClass(c),pid,IsWindowVisible(c),r.left,r.top,r.right,r.bottom);
+      }
+      return true;
+    },IntPtr.Zero);
+    return s.ToString();
+  }
   [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point p);
   [DllImport("user32.dll")] private static extern bool IsChild(IntPtr parent, IntPtr child);
   [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
@@ -214,10 +233,57 @@ if ($InstallLiveApk) {
     $report = [ordered]@{revision=$env:GITHUB_SHA; fixture=$Fixture; phases=@(); complete=$false}
     $reportPath = Join-Path $env:RUNNER_TEMP 'desktop-evidence.json'
 }
+function Invoke-OwnedControl([IntPtr]$Handle,[string]$Label,[System.Windows.Automation.ControlType]$Type,[bool]$Right=$false) {
+    $window=$UI::FromHandle($Handle)
+    $condition=[System.Windows.Automation.PropertyCondition]::new($UI::NameProperty,$Label)
+    $deadline=[datetime]::UtcNow.AddSeconds(25)
+    do {
+        $null=[ShellWindowState]::FocusForCapture($Handle)
+        $items=@($window.FindAll($scope::Descendants,$condition)|Where-Object{
+            $_.Current.ControlType -eq $Type -and $_.Current.IsEnabled -and !$_.Current.IsOffscreen
+        })
+        if($items.Count -eq 1) {
+            $r=$items[0].Current.BoundingRectangle
+            if(!$r.IsEmpty -and $r.Width -gt 0 -and $r.Height -gt 0) {
+                $x=[int]($r.X+$r.Width/2); $y=[int]($r.Y+$r.Height/2)
+                if([ShellWindowState]::ClickOwnedPoint($Handle,$x,$y,$Right)){return}
+            }
+        }
+        Start-Sleep -Milliseconds 250
+    } until([datetime]::UtcNow -ge $deadline)
+    throw "Could not click the unique owned control '$Label' ($Type)"
+}
+function Find-PackageDialog([string]$Package,[string]$ProfileId,[string]$Caption) {
+    [int[]]$owned=@(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue |
+        Where-Object {$_.Path -eq $exe} | ForEach-Object {$_.Id})
+    foreach($h in [ShellWindowState]::VisibleWindows($owned,'#32770',$Caption)){
+        $native=$UI::FromHandle($h)
+        $labels=($native.FindAll($scope::Descendants,$any)|ForEach-Object{$_.Current.Name}) -join "`n"
+        if($labels.Contains($Package) -and $labels.Contains($ProfileId)){return $h}
+    }
+}
+function Invoke-FixtureUninstall([IntPtr]$Manager,[string]$Label,[string]$Package,[string]$ProfileId,[string]$Button) {
+    Invoke-OwnedControl $Manager $Label ([System.Windows.Automation.ControlType]::Button) $true
+    Invoke-OwnedControl $Manager 'Gỡ cài đặt' ([System.Windows.Automation.ControlType]::MenuItem)
+    $deadline=[datetime]::UtcNow.AddSeconds(100)
+    do {
+        Start-Sleep -Milliseconds 300
+        $dialog=Find-PackageDialog $Package $ProfileId 'Gỡ cài đặt'
+    } until($dialog -or [datetime]::UtcNow -ge $deadline)
+    if(!$dialog){throw 'No owned uninstall confirmation for the approved CI package'}
+    if(![ShellWindowState]::Click($dialog,$Button)){throw "Could not click uninstall confirmation $Button"}
+    $deadline=[datetime]::UtcNow.AddSeconds(20)
+    while([ShellWindowState]::IsWindow($dialog) -and [datetime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 200}
+    if([ShellWindowState]::IsWindow($dialog)){throw 'Uninstall dialog did not close'}
+}
 function Assert-RenderedCalculator([IntPtr]$Handle,[string]$Phase) {
     # Capture only the owned fixture's interior in this disposable hosted desktop.
     # A visible HWND and topResumedActivity alone do not prove pixels are rendered.
     $file=Join-Path $env:RUNNER_TEMP ('desktop-calculator-'+$Phase+'.png')
+    $guestFrame=Join-Path $env:RUNNER_TEMP ('desktop-calculator-guest-'+$Phase+'.png')
+    node scripts/asi/owned-desktop-check.cjs capture $adb $profileId $pkg $guestFrame
+    if($LASTEXITCODE -ne 0){throw 'Could not capture the owned Android guest frame'}
+    [ShellWindowState]::ChildLayout($Handle) | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP ('desktop-layout-'+$Phase+'.txt')) -Encoding UTF8
     for ($attempt=0;$attempt -lt 12;$attempt++) {
         $null=[ShellWindowState]::FocusForCapture($Handle)
         Start-Sleep -Milliseconds 500
@@ -354,6 +420,10 @@ console.log(id);
         $report.windowTitle = $label
         Save-DesktopPhase 'Opened original shortcut and observed the visible app window'
         $handle = $windows[0]
+        if ($FreshRuntime -and $Fixture -eq 'calculator') {
+            Assert-RenderedCalculator $handle 'initial'
+            Save-DesktopPhase 'Verified non-black calculator content before window state changes'
+        }
         Invoke-AppButton $handle $uiText.maximize
         Assert-WindowState $handle $false $true
         Invoke-AppButton $handle $uiText.restore
@@ -405,6 +475,43 @@ console.log(id);
             node scripts/asi/live-package-recovery.cjs $adb $profileId $pkg $src $inputApk.hash
             if ($LASTEXITCODE -ne 0) {throw 'Live package recovery regression failed'}
             Save-DesktopPhase 'Verified absent and delayed package paths with real APK digest checks'
+            if($Fixture -eq 'calculator'){
+                # Exercise the actual packaged UI with a single isolated, signed
+                # fixture. Cancellation must retain the app and its cached APK.
+                Invoke-AppButton $reopened[0] $uiText.close
+                $deadline=[datetime]::UtcNow.AddSeconds(45)
+                while([ShellWindowState]::IsWindow($reopened[0]) -and [datetime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 250}
+                if([ShellWindowState]::IsWindow($reopened[0])){throw 'Calculator did not close before uninstall'}
+                $null=Start-Process -FilePath $exe -PassThru
+                $deadline=[datetime]::UtcNow.AddSeconds(40)
+                do{
+                    Start-Sleep -Milliseconds 500
+                    [int[]]$owned=@(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe} | ForEach-Object {$_.Id})
+                    $managers=@([ShellWindowState]::VisibleWindows($owned,$null,'ApkStart International'))
+                }until($managers.Count -eq 1 -or [datetime]::UtcNow -ge $deadline)
+                if($managers.Count -ne 1){throw 'Could not find the packaged management window'}
+                node scripts/asi/owned-desktop-check.cjs present $adb $profileId $pkg $inputApk.hash
+                if($LASTEXITCODE -ne 0){throw 'Fixture was not present before uninstall'}
+                $cached=node -e "const a=require('./src/core/store').getApp(process.argv[1]);if(!a?.apkPath)process.exit(1);console.log(a.apkPath)" $pkg
+                if($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $cached -PathType Leaf)){throw 'No cached fixture before uninstall'}
+                Invoke-FixtureUninstall $managers[0] $label $pkg $profileId 'Hủy'
+                node scripts/asi/owned-desktop-check.cjs present $adb $profileId $pkg $inputApk.hash
+                if($LASTEXITCODE -ne 0){throw 'Cancelling uninstall did not preserve the fixture'}
+                Save-DesktopPhase 'Cancelled real uninstall through localized UI and retained package and cache'
+                Invoke-FixtureUninstall $managers[0] $label $pkg $profileId 'Gỡ cài đặt'
+                $deadline=[datetime]::UtcNow.AddSeconds(120)
+                do {
+                    Start-Sleep -Seconds 2
+                    node -e "if(require('./src/core/store').getApp(process.argv[1]))process.exit(1)" $pkg
+                    $removed=$LASTEXITCODE -eq 0
+                }until($removed -or [datetime]::UtcNow -ge $deadline)
+                if(!$removed){throw 'Uninstall did not update the owned Profile catalog'}
+                node scripts/asi/owned-desktop-check.cjs absent $adb $profileId $pkg
+                if($LASTEXITCODE -ne 0){throw 'Guest package still exists after UI uninstall'}
+                if((Get-FileHash -LiteralPath $cached -Algorithm SHA256).Hash -ne $inputApk.hash -or
+                   (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash -ne $inputApk.hash){throw 'Uninstall changed host APK copies'}
+                Save-DesktopPhase 'Confirmed real uninstall through localized UI, package removed and host APKs retained'
+            }
         }
         Write-Output "LIVE_DESKTOP_INSTALL_LAUNCH_OK $profileId $($owner.serial) $($report.activity)"
     } else {

@@ -620,7 +620,8 @@ window.ASI_CATALOGS = {
     "Clear Android app data": "Clear Android app data",
     "Cancel": "Cancel",
     "Uninstall this Android app and its saved data? The original APK and Windows shortcuts may remain.": "Uninstall this Android app and its saved data? The original APK and Windows shortcuts may remain.",
-    "Clear this Android app's saved data? This cannot be undone.": "Clear this Android app's saved data? This cannot be undone."
+    "Clear this Android app's saved data? This cannot be undone.": "Clear this Android app's saved data? This cannot be undone.",
+    "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android has not confirmed package removal. The app record has been retained; check Android and retry."
   },
   "vi": {
     "设置": "Cài đặt",
@@ -1243,7 +1244,8 @@ window.ASI_CATALOGS = {
     "Clear Android app data": "Xóa dữ liệu ứng dụng Android",
     "Cancel": "Hủy",
     "Uninstall this Android app and its saved data? The original APK and Windows shortcuts may remain.": "Gỡ ứng dụng Android và dữ liệu đã lưu? Tệp APK gốc và lối tắt Windows có thể được giữ lại.",
-    "Clear this Android app's saved data? This cannot be undone.": "Xóa dữ liệu đã lưu của ứng dụng Android? Không thể hoàn tác."
+    "Clear this Android app's saved data? This cannot be undone.": "Xóa dữ liệu đã lưu của ứng dụng Android? Không thể hoàn tác.",
+    "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android chưa xác nhận gỡ ứng dụng. Thông tin ứng dụng vẫn được giữ lại; hãy kiểm tra Android rồi thử lại."
   },
   "zh-CN": {
     "设置": "设置",
@@ -1866,6 +1868,7 @@ window.ASI_CATALOGS = {
     "Clear Android app data": "清除 Android 应用数据",
     "Cancel": "取消",
     "Uninstall this Android app and its saved data? The original APK and Windows shortcuts may remain.": "卸载 Android 应用及其数据？原始 APK 和 Windows 快捷方式可能保留。",
-    "Clear this Android app's saved data? This cannot be undone.": "清除该 Android 应用的数据？此操作不可撤销。"
+    "Clear this Android app's saved data? This cannot be undone.": "清除该 Android 应用的数据？此操作不可撤销。",
+    "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android 尚未确认卸载。已保留应用记录，请检查 Android 后重试。"
   }
 };

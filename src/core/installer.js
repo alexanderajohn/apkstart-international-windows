@@ -388,11 +388,15 @@ class Installer {
     checkProfile();
     const rt = await this.runtime.ensure();
     if (!rt.ok) throw Error(rt.error);
-    await verifyOwner(rt.client,store.profiles,profileId);
-    checkProfile();
+    const owner=readOwner(store.profiles,profileId);
+    const checkGuest=async()=>{checkProfile();await verifyOwner(rt.client,store.profiles,profileId,owner);};
+    await checkGuest();
     if (uninstall) {
       await rt.client.uninstall(pkg);
-      checkProfile();
+      const {confirmUninstalled}=require('./package-state');
+      if(!await confirmUninstalled(rt.client,pkg,{checkGuest}))
+        throw Error('Android has not confirmed package removal. Keep the catalog and retry verification.');
+      await checkGuest();
       // Restored catalogs may refer to files outside the application. Keep all host copies.
       store.removeApp(pkg);
     } else {

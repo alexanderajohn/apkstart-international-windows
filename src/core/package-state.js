@@ -39,4 +39,15 @@ async function readPackageState(client,pkg,{checkGuest=async()=>{}}={}) {
   await checkGuest();
   return {status:lines.includes('package:'+pkg)?'pending':'absent',paths:[]};
 }
-module.exports={readPackageState,silentMissingPath};
+// Read-only confirmation. Never retry the destructive uninstall command and
+// never drop a catalog record because transport or ownership became unknown.
+async function confirmUninstalled(client,pkg,{checkGuest,attempts=5,pause=ms=>new Promise(r=>setTimeout(r,ms))}={}) {
+  if(typeof checkGuest!=='function')throw Error('Uninstall verification requires Profile ownership');
+  for(let attempt=0;attempt<attempts;attempt++){
+    const state=await readPackageState(client,pkg,{checkGuest});
+    if(state.status==='absent')return true;
+    if(attempt+1<attempts)await pause(400);
+  }
+  return false;
+}
+module.exports={readPackageState,silentMissingPath,confirmUninstalled};

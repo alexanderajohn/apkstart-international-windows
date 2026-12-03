@@ -31,6 +31,7 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+let bootTimer=null;
 function applyState(s) {
   if (!s) return;
   const language = window.ASI_TRANSLATOR.normalize(s.locale);
@@ -49,13 +50,17 @@ function applyState(s) {
     $('bootIcon').src = icon;
   }
   $('bootTip').textContent = t(s.tip || '');
+  const boot = $('boot');
+  if(bootTimer){clearTimeout(bootTimer);bootTimer=null;}
   if (s.ready) {
-    const boot = $('boot');
     if (boot) {
       boot.classList.add('out');
-      setTimeout(() => { boot.style.display = 'none'; }, 420);
+      bootTimer=setTimeout(() => { boot.style.display = 'none'; bootTimer=null; }, 420);
     }
     document.body.style.background = '#0b0c0e';
+  } else if(boot) {
+    boot.style.display='';
+    boot.classList.remove('out');
   }
 }
 

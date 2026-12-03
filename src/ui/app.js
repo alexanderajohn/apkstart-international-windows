@@ -144,7 +144,7 @@ function renderGrid() {
   // 目的不只是好看：应用少的时候下面是一大片空白，用户不知道该干什么；
   // 这块卡片把「还能拖 APK 进来」这件事直接摆在眼前，也顺手填掉了空白。
   grid.innerHTML = apps.map((a) => `
-    <div class="card" data-pkg="${esc(a.package)}" title="${esc(a.label)} · ${esc(a.package)}">
+    <div class="card" role="button" tabindex="0" aria-label="${esc(a.label)}" data-pkg="${esc(a.package)}" title="${esc(a.label)} · ${esc(a.package)}">
       ${a.pinned ? '<span class="pin">★</span>' : ''}
       ${a.running ? '<span class="badge-run" title="正在运行"></span>' : ''}
       <div class="icon">
@@ -635,8 +635,8 @@ async function createShortcut(pkg) {
 async function uninstall(pkg) {
   const app = state.apps.find((a) => a.package === pkg);
   if (!app) return;
-  const ok = window.confirm((window.ASI_I18N?.t("确定卸载「{app}」？\n\n应用数据会一并被清除，桌面快捷方式也会被删除。") || "确定卸载「{app}」？\n\n应用数据会一并被清除，桌面快捷方式也会被删除。").replace('{app}', app.label));
-  if (!ok) return;
+  // The main process shows the single explicit, localized native confirmation
+  // after the selected Profile is idle. Never bypass that consent.
   try {
     const result=await api.uninstall(pkg);
     if(result?.canceled)return;
@@ -680,7 +680,7 @@ function showMenu(x, y, pkg) {
   menu.innerHTML = items.map((it) => {
     if (it.divider) return '<div class="divider"></div>';
     const label = it.key === 'pin' ? (app && app.pinned ? '取消固定' : '固定到顶部') : it.label;
-    return `<div class="item ${it.danger ? 'danger' : ''}" data-key="${it.key}" data-act="${it.key}">
+    return `<div role="menuitem" tabindex="-1" class="item ${it.danger ? 'danger' : ''}" data-key="${it.key}" data-act="${it.key}">
       <span>${esc(label)}</span>${it.kbd ? `<span class="k">${it.kbd}</span>` : ''}
     </div>`;
   }).join('');

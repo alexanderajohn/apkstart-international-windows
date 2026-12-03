@@ -65,6 +65,7 @@ public class ApkAgent
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id, HookProc p, IntPtr mod, uint thread);
     [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr h, int code, IntPtr wp, IntPtr lp);
@@ -112,6 +113,7 @@ public class ApkAgent
     static IntPtr _host = IntPtr.Zero;
     static IntPtr _emu = IntPtr.Zero;
     static IntPtr _chromeRender = IntPtr.Zero;
+    static int _fitTitlebar = 38;
     static IntPtr _hook = IntPtr.Zero;
     static HookProc _hookProc = null;
     static Thread _hookThread = null;
@@ -539,21 +541,22 @@ public class ApkAgent
     // 盖住画面并吃掉鼠标。这里在常驻扫描里补挂：一旦发现网页层出现了，就重挂一次。
     static void EnsureReparent()
     {
-        if (_emu == IntPtr.Zero || _host == IntPtr.Zero) return;
-        if (_chromeRender == IntPtr.Zero || !IsWindow(_chromeRender))
-            _chromeRender = FindChromeRender(_host);
-        if (_chromeRender == IntPtr.Zero) return;
-        IntPtr ep = GetParent(_emu);
-        if (ep == _chromeRender) return;
-        if (ep != _host && ep != IntPtr.Zero) return;   // 别的宿主，别乱动
+        if (_detachedMode || !AttachedToHost(_emu, _host) || IsIconic(_host)) return;
+        IntPtr old = GetParent(_emu);
+        // Modern Chromium can expose an invisible/zero-sized HWND. A child
+        // beneath it cannot render, even if SetParent reports success.
+        IntPtr visibleRender = FindChromeRender(_host);
+        IntPtr parent = visibleRender != IntPtr.Zero ? visibleRender : _host;
+        _chromeRender = visibleRender;
+        if (old == parent) return;
         RECT r;
         if (!GetWindowRect(_emu, out r)) return;
-        RECT hr;
-        if (!GetWindowRect(_host, out hr)) return;
-        SetParent(_emu, _chromeRender);
-        // 坐标相对网页层客户区（与宿主客户区一致），保持原屏幕位置
-        SetWindowPos(_emu, IntPtr.Zero, r.L - hr.L, r.T - hr.T,
-                     r.R - r.L, r.B - r.T, 0x0004 | 0x0010 | 0x0040);
+        POINT pos = new POINT { X = r.L, Y = r.T };
+        if (!ScreenToClient(parent, ref pos)) return;
+        SetParent(_emu, parent);
+        if (GetParent(_emu) != parent) return;
+        SetWindowPos(_emu, HWND_TOP, pos.X, pos.Y, r.R-r.L, r.B-r.T,
+                     SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
     }
 
     static void QuietSweep()
@@ -627,7 +630,10 @@ public class ApkAgent
         IntPtr found = IntPtr.Zero;
         EnumChildWindows(host, delegate(IntPtr c, IntPtr p)
         {
-            if (ClassOf(c).IndexOf("Chrome_RenderWidgetHostHWND", StringComparison.Ordinal) >= 0)
+            RECT size;
+            if (ClassOf(c).IndexOf("Chrome_RenderWidgetHostHWND", StringComparison.Ordinal) >= 0 &&
+                IsWindowVisible(c) && GetClientRect(c, out size) &&
+                size.R-size.L >= 200 && size.B-size.T >= 200)
             {
                 found = c;
                 return false;
@@ -697,90 +703,51 @@ public class ApkAgent
 
     // HWND_TOP: Chromium 的渲染子窗口和模拟器是同级的子窗口，
     // 不主动抬到最前就会被 Chromium 那块黑底盖住（用户看到的就是黑屏）。
-    static readonly IntPtr HWND_TOP = new IntPtr(1);
-    static void Fit(int x, int y, int w, int h, bool frame, int clipTop)
+    // winuser.h: HWND_TOP is 0; 1 is HWND_BOTTOM, which put the
+    // Android surface behind Electron's opaque renderer.
+    static readonly IntPtr HWND_TOP = IntPtr.Zero;
+    static bool Fit(int x, int y, int w, int h, bool frame, int clipTop)
     {
-        if (_emu == IntPtr.Zero) return;
-        // Fit 是 JS 侧每次 resize 都会调的，此时网页层一定已经建好了。
-        // 确保模拟器挂在网页层之下（兄弟关系会被网页层盖住并吃掉鼠标）。
-        if (_host != IntPtr.Zero)
+        if (_detachedMode || !AttachedToHost(_emu, _host) || IsIconic(_host)) return false;
+        // A resize event from a hidden shell must not park a native window.
+        // Preserve the physical title-bar height passed by Electron at high DPI.
+        if (clipTop > 0 && y + clipTop >= 20 && y + clipTop <= 200)
+            _fitTitlebar = y + clipTop;
+        EnsureReparent();
+        IntPtr parent = GetParent(_emu);
+        if (parent != _host && parent != _chromeRender) return false;
+        RECT hc;
+        if (GetClientRect(_host, out hc))
         {
-            IntPtr cr = FindChromeRender(_host);
-            if (cr != IntPtr.Zero)
+            int cw = hc.R - hc.L;
+            int chh = hc.B - hc.T;
+            if (cw > 200 && chh > _fitTitlebar + 100)
             {
-                _chromeRender = cr;
-                IntPtr cur = GetParent(_emu);
-                if (cur != cr && (cur == _host || cur == IntPtr.Zero))
+                if (_chromeRender != IntPtr.Zero && IsWindowVisible(_chromeRender))
                 {
-                    SetParent(_emu, cr);
-                    // 坐标相对网页层客户区，与宿主一致，沿用传入的 x/y 即可
+                    RECT crc;
+                    if (GetClientRect(_chromeRender, out crc) &&
+                        (crc.R-crc.L != cw || crc.B-crc.T != chh))
+                        SetWindowPos(_chromeRender, IntPtr.Zero, 0, 0, cw, chh,
+                                     SWP_NOZORDER | SWP_NOACTIVATE);
                 }
+                x = -8;
+                y = _fitTitlebar - 8;
+                w = cw + 16;
+                h = chh - _fitTitlebar + 16;
             }
         }
-        // 以 **宿主窗口客户区** 为准自校正尺寸，而不是信 JS 传来的 w/h、
-        // 也不是信 Chrome 渲染层自己的尺寸。
-        //
-        // 为什么：Electron 最大化后宿主窗口变成 1936x1048，但内部的
-        // Chrome_RenderWidgetHostHWND 仍停在旧尺寸（实测 532x984）—— 而模拟器
-        // 窗口挂在 chrome 层之下，会被父窗口裁剪，于是画面只占左上角一条、
-        // 右边一大片空白（用户截图里「最大化/全屏后没填满」）。
-        // 所以这里先把 chrome 层拉满宿主客户区，再把 emu 设为该客户区大小。
-        if (_host != IntPtr.Zero)
-        {
-            RECT hc;
-            if (GetClientRect(_host, out hc))
-            {
-                int cw = hc.R - hc.L;
-                int chh = hc.B - hc.T;
-                if (cw > 200 && chh > 200)
-                {
-                    if (_chromeRender != IntPtr.Zero)
-                    {
-                        RECT crc;
-                        if (GetWindowRect(_chromeRender, out crc))
-                        {
-                            if ((crc.R - crc.L) != cw || (crc.B - crc.T) != chh)
-                            {
-                                SetWindowPos(_chromeRender, IntPtr.Zero, 0, 0, cw, chh,
-                                    SWP_NOZORDER | SWP_NOACTIVATE);
-                            }
-                        }
-                    }
-                    // x/y 保持 -8 的溢出（把 Qt 的 8px 灰边推出可视区），
-                    // 宽高按客户区 + 2*8；标题栏 38px 由宿主自绘盖住。
-                    x = -8;
-                    y = 38 - 8;
-                    w = cw + 16;
-                    h = (chh - 38) + 16;
-                }
-            }
-        }
-        if (w < 16) w = 16;
-        if (h < 16) h = 16;
-        // 只有「确实已经嵌进我们窗口」的才允许显示。
-        // 万一 embed 失败（模拟器窗口还没建好 / 句柄换了），Fit 绝不能把它当独立窗口
-        // 顶到桌面上 —— 那正是用户看到的那个 "Android Emulator - apkstart5554" 黑窗。
-        IntPtr ep = GetParent(_emu);
-        bool embedded = ep != IntPtr.Zero
-                     && (ep == _host || ep == _chromeRender);
-        if (!embedded)
-        {
-            ShowWindow(_emu, 0);
-            return;
-        }
-        // SWP_FRAMECHANGED forces Windows to recompute the whole non-client area and
-        // repaint it. It is needed exactly once (right after SetParent); repeating it
-        // on every periodic sweep caused visible stutter and wasted GPU/CPU.
+        if (w < 16 || h < 16) return false;
         uint flags = SWP_NOACTIVATE | SWP_SHOWWINDOW | (frame ? SWP_FRAMECHANGED : 0u);
-        SetWindowPos(_emu, HWND_TOP, x, y, w, h, flags);
-        // 绝不给嵌入窗口设 window region：Qt/GL 子窗口一旦带 region，命中测试和
-        // 输入坐标映射会错位（点击失效 / 点不到按钮），旋转改尺寸后 region 还是旧
-        // 矩形又会在四周露黑边。标题栏那条 8px 溢出改由宿主自绘标题栏盖住。
+        // A true Z-order result is required; never report a failed positioning
+        // operation as an attached display. The CI pixel gate checks actual output.
+        return SetWindowPos(_emu, HWND_TOP, x, y, w, h, flags);
     }
 
     static void Raise()
     {
-        if (_emu == IntPtr.Zero) return;
+        if (_emu == IntPtr.Zero || !IsWindow(_emu) || !IsWindowVisible(_emu) ||
+            (!_detachedMode && (!AttachedToHost(_emu, _host) || IsIconic(_host)))) return;
         SetWindowPos(_emu, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
@@ -1292,8 +1259,9 @@ public class ApkAgent
                             _lastToolSweep = 0;
                             if (ok)
                             {
-                                Fit((int)L(line, "x"), (int)L(line, "y"), (int)L(line, "w"), (int)L(line, "h"), true, (int)L(line, "clipTop"));
+                                bool fitted = Fit((int)L(line, "x"), (int)L(line, "y"), (int)L(line, "w"), (int)L(line, "h"), true, (int)L(line, "clipTop"));
                                 ShowWindow(_emu, 5);
+                                ok = fitted && IsWindowVisible(_emu) && AttachedToHost(_emu, _host);
                             }
                             else _emu = IntPtr.Zero;
                             Reply(sock, "{\"ok\":" + (ok ? "true" : "false") + ",\"emu\":" + _emu.ToInt64() + "}");
@@ -1304,9 +1272,8 @@ public class ApkAgent
                     }
                     else if (cmd == "fit")
                     {
-                        if (_emu == IntPtr.Zero) _emu = FindEmulator();
-                        Fit((int)L(line, "x"), (int)L(line, "y"), (int)L(line, "w"), (int)L(line, "h"), false, (int)L(line, "clipTop"));
-                        Reply(sock, "{\"ok\":true}");
+                        bool fitted = !_detachedMode && Fit((int)L(line, "x"), (int)L(line, "y"), (int)L(line, "w"), (int)L(line, "h"), false, (int)L(line, "clipTop"));
+                        Reply(sock, "{\"ok\":" + (fitted ? "true" : "false") + "}");
                     }
                     else if (cmd == "rotate")
                     {
@@ -1402,11 +1369,12 @@ public class ApkAgent
                         {
                             // 先确保它是可见的顶层窗口（WS_CHILD 已被 Detach 摘掉）
                             ShowWindow(_emu, 5);
-                            SetWindowPos(_emu, HWND_TOP,
-                                (int)L(line, "x"), (int)L(line, "y"),
-                                (int)L(line, "w"), (int)L(line, "h"),
-                                SWP_SHOWWINDOW);
-                            Reply(sock, "{\"ok\":true}");
+                            bool positioned = GetParent(_emu) == IntPtr.Zero &&
+                                SetWindowPos(_emu, HWND_TOP,
+                                    (int)L(line, "x"), (int)L(line, "y"),
+                                    (int)L(line, "w"), (int)L(line, "h"),
+                                    SWP_SHOWWINDOW);
+                            Reply(sock, "{\"ok\":" + (positioned && IsWindowVisible(_emu) ? "true" : "false") + "}");
                         }
                     }
                     else if (cmd == "hook")
@@ -1485,6 +1453,8 @@ public class ApkAgent
                         _bootHideStart = Environment.TickCount;
                         _bootHideSweep = 0;
                         ParkEmulator();
+                        _detachedMode = false;
+                        _chromeRender = IntPtr.Zero;
                         Reply(sock, "{\"ok\":true}");
                     }
                     else if (cmd == "quit")

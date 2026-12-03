@@ -22,6 +22,7 @@ function translateAttrs(el) {
   if (!records) {records = new Map(); originalAttrs.set(el, records);}
   for (const attr of ['title','placeholder','aria-label','alt']) {
     if (!el.hasAttribute(attr)) continue;
+    if(el.matches('.card[data-pkg]') && (attr==='aria-label'||attr==='title'))continue;
     const current = el.getAttribute(attr);
     let record = records.get(attr);
     if (!record || record.rendered !== current) record = {source:current,rendered:current};

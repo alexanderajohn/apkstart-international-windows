@@ -211,10 +211,10 @@ class AppWindow {
     this.win.on('maximize', () => { this.setState({maximized:true}); refit(); });
     this.win.on('unmaximize', () => { this.setState({maximized:false}); refit(); });
     this.win.on('restore', () => {
-      this.agent.show().catch(() => {});
+      if(!this.detachedMode && this.lastEmbedOk)this.agent.show().catch(() => {});
       this.scheduleFit(6);
     });
-    this.win.on('minimize', () => { this.agent.hide().catch(() => {}); });
+    this.win.on('minimize', () => { if(!this.detachedMode && this.lastEmbedOk)this.agent.hide().catch(() => {}); });
     this.win.on('close', () => { this._closing = true; });
     this.win.on('closed', () => {
       clearTimeout(this._fitTimer);
@@ -317,12 +317,17 @@ class AppWindow {
     if (!this.isOpen) return false;
     // 壳窗口在独立模式下绝不能露脸（它没有内容，只会是一块黑）。
     // 但 showWhileWaiting 时它现在是可见的「等待提示」，这里负责收起它。
+    this._showWhileWaiting=false;
+    this.detachedMode=true;
+    if(this._fitTimer)clearTimeout(this._fitTimer);
+    this._fitEpoch=(this._fitEpoch||0)+1;
     try { this.win.hide(); } catch (_) { /* ignore */ }
     // 先确保它没被嵌在里面（从嵌入切过来时 _emu 的父窗口还是宿主）。
     // keep=true：告诉代理这是「切独立窗口」，不是「结束嵌入」——否则它会把
     // 用户正在看的模拟器窗口当成杂物藏掉。
     const dt = await this.agent.detach(true).catch((e) => ({ ok: false, error: e.message }));
     this._detachedDebug = `detach=${JSON.stringify(dt)}`;
+    if(!dt?.ok || !dt.emu){this.lastEmbedError=this._detachedDebug;return false;}
     // 标题必须在 show 之前设。
     // 代理进程是常驻的，里面缓存着「上次设过的标题」（_ourTitle）；新模拟器窗口
     // 一 show 出来就会先被套上那个旧标题 —— 切换应用时窗口会以**上一个应用的
@@ -423,7 +428,7 @@ class AppWindow {
   }
 
   async fitNow() {
-    if (!this.isOpen) return;
+    if (!this.isOpen || this.detachedMode || !this.lastEmbedOk || this.win.isMinimized()) return;
     await this.agent.fit(this._rect()).catch(() => {});  }
 
   /** 模拟器子窗口应该占据的矩形（物理像素，已把 8px 内边距推出可视区） */
@@ -445,7 +450,7 @@ class AppWindow {
    * @param {number} rounds 连续贴合几轮（窗口尺寸变化时每轮都重算最新 bounds）
    */
   scheduleFit(rounds = 1) {
-    if (!this.isOpen) return;
+    if (!this.isOpen || this.detachedMode || !this.lastEmbedOk) return;
     if (this._fitTimer) clearTimeout(this._fitTimer);
     const win = this.win;
     const epoch = this._fitEpoch = (this._fitEpoch || 0) + 1;

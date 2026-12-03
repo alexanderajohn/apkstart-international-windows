@@ -525,3 +525,34 @@ test('package mutation waits for the current operation, but never crosses a Prof
   blocked=false;
   await assert.rejects(waitForPackageIdle({...opts,timeoutMs:500,pause:async()=>{clock+=250;}}),/still running/);
 });
+
+
+test('Win32 display raise uses HWND_TOP=0 and refuses hidden Chromium parents or detached fits',()=>{
+  const agent=fs.readFileSync(path.join(root,'src/core/win/agent.ps1'),'utf8');
+  const window=fs.readFileSync(path.join(root,'src/core/appwin.js'),'utf8');
+  assert.match(agent,/static readonly IntPtr HWND_TOP = IntPtr\.Zero;/);
+  assert.doesNotMatch(agent,/HWND_TOP\s*=\s*new IntPtr\(1\)/);
+  assert.match(agent,/IsWindowVisible\(c\) && GetClientRect\(c, out size\)/);
+  assert.match(agent,/if \(_detachedMode \|\| !AttachedToHost\(_emu, _host\) \|\| IsIconic\(_host\)\) return false;/);
+  assert.match(agent,/ok = fitted && IsWindowVisible\(_emu\) && AttachedToHost\(_emu, _host\)/);
+  assert.match(window,/this\.detachedMode \|\| !this\.lastEmbedOk \|\| this\.win\.isMinimized\(\)/);
+});
+test('uninstall confirmation never treats a pending package or lost ownership as removal',async()=>{
+  const {confirmUninstalled}=require('../src/core/package-state');
+  const pkg='com.example.app';
+  let present=true,removed=false,checks=0;
+  const client={exec:async args=>{
+    if(args[2]==='path')return {stdout:present?'package:/data/app/base.apk':''};
+    if(args[2]==='list')return {stdout:removed?'':'package:'+pkg};
+    throw Error('unexpected command');
+  }};
+  const options={checkGuest:async()=>{checks++;},attempts:2,pause:async()=>{}};
+  assert.equal(await confirmUninstalled(client,pkg,options),false);
+  present=false;
+  assert.equal(await confirmUninstalled(client,pkg,options),false);
+  removed=true;
+  assert.equal(await confirmUninstalled(client,pkg,options),true);
+  assert.ok(checks>=3);
+  await assert.rejects(confirmUninstalled(client,pkg,{...options,checkGuest:async()=>{throw Error('owner changed');}}),/owner changed/);
+  await assert.rejects(confirmUninstalled(client,pkg),/Profile ownership/);
+});

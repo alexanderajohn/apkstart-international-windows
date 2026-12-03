@@ -619,5 +619,6 @@
   "Clear Android app data": "清除 Android 应用数据",
   "Cancel": "取消",
   "Uninstall this Android app and its saved data? The original APK and Windows shortcuts may remain.": "卸载 Android 应用及其数据？原始 APK 和 Windows 快捷方式可能保留。",
-  "Clear this Android app's saved data? This cannot be undone.": "清除该 Android 应用的数据？此操作不可撤销。"
+  "Clear this Android app's saved data? This cannot be undone.": "清除该 Android 应用的数据？此操作不可撤销。",
+  "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android 尚未确认卸载。已保留应用记录，请检查 Android 后重试。"
 }

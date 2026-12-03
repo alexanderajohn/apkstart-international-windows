@@ -2047,7 +2047,7 @@ function registerIpc() {
       const title=localText(action);
       const detail=localText(uninstall?'Uninstall this Android app and its saved data? The original APK and Windows shortcuts may remain.':"Clear this Android app's saved data? This cannot be undone.");
       const answer = await dialog.showMessageBox(mainWindow || undefined, {type:'warning',title,
-        message:detail,detail:pkg+' ('+id+')',buttons:[localText('Cancel'),title],defaultId:0,cancelId:0,noLink:true});
+        message:detail,detail:store.getApp(pkg).label+' — '+pkg+' ('+id+')',buttons:[localText('Cancel'),title],defaultId:0,cancelId:0,noLink:true});
       if (answer.response !== 1) return {ok:false,canceled:true};
       if (id !== store.profiles.currentId() || blocked()) throw Error('The Profile changed while waiting. Please select the app again.');
       await runtime.withApkOperation(async()=> {
