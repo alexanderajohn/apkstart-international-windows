@@ -1135,8 +1135,10 @@ async function runLaunch(pkg) {
 async function launchOne(pkg) {
   const t0 = Date.now();
   const mark = (s) => appLog(`launch ${pkg} ${s} +${Date.now() - t0}ms`);
-  // 「提前接画面」的状态：进程一出现就接，但最终成败要等回调回来才知道。
-  // 放在函数作用域，供后面的最终判定使用。
+  // Early attachment improves startup latency but does not establish success.
+  // Track its completion so a failed launch cannot leave an orphaned window.
+  let pendingAttach = null;
+  const launchProfile = store.profiles.currentId();
   appLog(`launch start ${pkg}`);
   try {
     // 0) 先把管理窗口收起来，再去开应用窗口。
@@ -1146,6 +1148,9 @@ async function launchOne(pkg) {
     if (mainWindow && mainWindow.isVisible() && !IS_DEV) mainWindow.hide();
     // 1) 再把「应用窗口」打开显示启动动画：整个过程看不到安卓桌面，也看不到模拟器窗口
     await openAppWindow(pkg, '正在启动安卓运行时…');
+    const launchWindow = appWin.win;
+    const ownsLaunchWindow = () => store.profiles.currentId() === launchProfile &&
+      currentAppPkg === pkg && appWin.isOpen && appWin.win === launchWindow;
     // 开机阶段把模拟器主窗 + qemu / netsimd 的控制台黑窗藏起来，避免任何闪现。
     // 压制是常驻的（embed 后它会自动跳过被嵌入的那一个窗口，见 appwin.embed）。
     // 这里必须 await：不等压制生效就往下走，黑窗会在启动瞬间露出来。
@@ -1158,13 +1163,25 @@ async function launchOne(pkg) {
         if (typeof splashProgress === 'function') splashProgress({ message: m });
       },
       onMark: mark,
-      // 应用进程一出现就把画面接上去，不等后面那 4 秒的「确认不会崩」观察期。
-      // 那 4 秒对稳定性有意义，但用户看到的是「点了没反应」；先让他看到应用在加载，
-      // 观感差别很大（实测点开到出画面 7.2s → 约 3s）。
-      // 这里故意不 await：接画面和存活判定并行，谁先完成都不影响另一边。
-      // Do not attach a partially initialized window just because a PID exists.
-      // The installer's launch result must be confirmed before exposing the display.
-      onAppUp: () => { mark('app process appeared; waiting for launch validation'); },
+      // Keep the original fast display path. A process appearing is not a
+      // successful launch: final validation and pixel checks are separate.
+      onAppUp: () => {
+        if (pendingAttach || !ownsLaunchWindow()) return;
+        mark('app process appeared; attaching display');
+        pendingAttach = attachAppWindow()
+          .then(ok => {
+            mark(`early attach=${ok}`);
+            return !!ok && ownsLaunchWindow();
+          })
+          .catch(() => false);
+        // Activity recreation can override the requested orientation. Restore
+        // the original correction, scoped to this Profile and window.
+        setTimeout(() => {
+          if (!ownsLaunchWindow()) return;
+          runtime._healOrientation?.().catch(() => {});
+          learnAppOrientation(pkg).catch(() => {});
+        }, 1800);
+      },
       beforeStart: async (rt) => {
         mark('engine ready');
         // 面板方向必须和应用自己的声明方向一致，否则 Android 只会给一个信箱式
@@ -1198,7 +1215,8 @@ async function launchOne(pkg) {
     // 2) 应用真的活下来了，才把画面接到用户眼前（否则用户会看到闪一下的桌面/崩溃页）
     // 但如果 onAppUp 已经把画面接上了（提前接管），这里只做一次「确认」，不重复接 ——
     // 重复接在独立窗口模式下会把刚摆好的窗口再隐藏/显示一遍，画面会闪。
-    const embedded = await attachAppWindow();
+    if (!ownsLaunchWindow()) throw Error('The Profile changed while waiting. Please select the app again.');
+    const embedded = (pendingAttach && await pendingAttach) || (ownsLaunchWindow() && await attachAppWindow());
     if (!embedded) {
       appLog('Display attach failed: '+String(appWin.lastEmbedError || 'unknown').slice(0,300));
       throw Error('Android started, but its display window could not be attached. Reopen the app window.');
@@ -1261,6 +1279,8 @@ async function launchOne(pkg) {
     return { ok: true, embedded };
   } catch (e) {
     appLog(`launch failed ${pkg}: ${e && (e.stack || e.message)}`);
+    // Finish an in-flight attachment before parking the failed window.
+    if (pendingAttach) await pendingAttach.catch(() => false);
     try { await appWin.close({ keepApp: true }); } catch (_) { /* ignore */ }
     if (currentAppPkg===pkg) currentAppPkg=null;
     splashDone();
