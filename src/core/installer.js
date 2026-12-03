@@ -13,6 +13,7 @@ const { installSession, waitForInstallReady, confirmInstalledParts, reconcileExi
 const store = require('./store');
 const { autoGrantEnabled } = require('./permission-policy');
 const { parseApk } = require('./apk');
+const {waitGuestUi}=require('./guest-ui-health');
 const { assertProfileGuest, assertProfileUnchanged } = require('./profile-runtime-guard');
 const { iconToIco, writeShortcut, safeFileName, shortcutExt } = require('./shortcut');
 
@@ -432,12 +433,21 @@ class Installer {
       // 后续全部用新的。不返回就继续用原来的。
       if (replaced && replaced.client) rt = replaced;
     }
-    await assertProfileGuest({expectedProfileId,getProfileId:()=>store.profiles.currentId(),
-      client:rt.client,serial:rt.client?.serial,engine:rt.engine});
+    const owner=rt.engine==='emulator'?readOwner(store.profiles,expectedProfileId):null;
+    const checkGuest=()=>owner?verifyOwner(rt.client,store.profiles,expectedProfileId,owner):assertProfileGuest({expectedProfileId,getProfileId:()=>store.profiles.currentId(),client:rt.client,serial:rt.client?.serial,engine:rt.engine});
+    await checkGuest();
+    const nativeDisplay=store.getSettings().display?.windowEmbed===false;
+    const inspectUi=owner&&nativeDisplay;
+    if(inspectUi){
+      onMark('checking Android window and input readiness');
+      const health=await waitGuestUi(rt.client,{checkGuest,timeoutMs:60000,onDiagnostic:onLog});
+      if(!health.ready){this.runtime.emulator.snapshotWorthSaving=false;throw Error(health.error);}
+      onMark('Android interactive readiness confirmed');
+    }
     // 清掉旧版本可能残留在 /data 里的 wm size / density 覆盖与自动旋转设置。
     // 这些覆盖是持久化的，不清理的话每次启动画面都会被转 90° 躺倒、留黑边、
     // 鼠标点击也无法对应（用户反馈的「旋转黑边 / 未填满 / 点不动同意」）。
-    await rt.client.resetDisplayOverrides(!!(store.getSettings().display || {}).landscape).catch(() => {});
+    if(!nativeDisplay)await rt.client.resetDisplayOverrides(!!(store.getSettings().display || {}).landscape).catch(() => {});
     // 冷启动时顺手做过网络体检：没网就直接说清楚。否则用户只会看到「这个应用一直黑屏」，
     // 完全想不到是虚拟机没网（联网页面拿不到数据就是一块黑底）。
     // 关键修复：Wi-Fi 关联往往比 sys.boot_completed 晚几十秒，红果一进去就拉首页数据，
@@ -462,7 +472,9 @@ class Installer {
           // rt 是 ensure() 的返回对象 { ok, client, engine, ... }，里面只有 client；
           // 写成 rt.repairWifi 会是 undefined，一调就抛 TypeError 被 catch 吞掉，
           // 表现就是「日志打了正在重连，但 1 毫秒后就说还是没网」。
-          const fixed = await this.runtime.repairWifi().catch(() => false);
+          // In native mode leave Wi-Fi recovery to the user's explicit repair action;
+          // opening Settings and injecting clicks during app startup races input focus.
+          const fixed = !nativeDisplay && await this.runtime.repairWifi().catch(() => false);
           if (fixed) {
             net = await this.runtime.waitForNetwork({ onLog, timeoutMs: 15000 }).catch(() => null);
             if (net && net.ok) {
@@ -557,7 +569,7 @@ class Installer {
         // Activity 起来后立刻把方向锁死。放在这里是因为应用启动过程本身会触发
         // 配置变更（Activity 重建），启动前设的 user-rotation 可能被系统重置回 0 ——
         // 一旦回 0，横屏面板上的画面就会躺倒 90°（用户看到的就是「转不正」）。
-        if (started) {
+        if (started && !nativeDisplay) {
           // eslint-disable-next-line no-await-in-loop
           await rt.client.setOrientation(!!(store.getSettings().display || {}).landscape).catch(() => {});
         }
@@ -577,15 +589,25 @@ class Installer {
         throw err;
       }
     }
+    let permissionPending=false;
+    if(inspectUi){
+      const health=await waitGuestUi(rt.client,{pkg,checkGuest,timeoutMs:45000,onDiagnostic:onLog,allowPermissionPrompt:true});
+      if(health.status==='blocked'){
+        this.runtime.emulator.snapshotWorthSaving=false;
+        throw Error(health.error);
+      }
+      permissionPending=health.status==='permission-pending';
+      onMark(permissionPending?'Android permission confirmation pending':'Android app owns input focus');
+    }
     this.runtime.touch();
-    if (app) {
+    if (app && !permissionPending) {
       store.upsertApp({
         package: app.package,
         launchCount: (app.launchCount || 0) + 1,
         lastLaunchAt: Date.now(),
       });
     }
-    return { ok: true, engine: rt.engine };
+    return { ok: true, engine: rt.engine, permissionPending };
   }
 }
 

@@ -597,8 +597,9 @@ test('native display is the migrated RC default and experimental embed requires 
   const agent=fs.readFileSync(path.join(root,'src/core/win/agent.ps1'),'utf8');
   assert.match(agent,/if\(GetAncestor\(_emu, 2\) != _emu\)SetParent\(_emu, IntPtr\.Zero\)/);
   const helper=fs.readFileSync(path.join(root,'scripts/asi/owned-desktop-check.cjs'),'utf8');
-  assert.match(helper,/mCurrentFocus=/);
-  assert.match(helper,/Calculator does not own Android input focus/);
+  const health=fs.readFileSync(path.join(root,'src/core/guest-ui-health.js'),'utf8');
+  assert.match(health,/mCurrentFocus=/);
+  assert.match(helper,/Calculator does not own healthy Android input focus/);
 });
 test('Android foreground exits forced idle and a delayed boot callback cannot demote an active operation',()=>{
   const adb=fs.readFileSync(path.join(root,'src/core/adb.js'),'utf8');
@@ -608,4 +609,32 @@ test('Android foreground exits forced idle and a delayed boot callback cannot de
   assert.match(engine,/this\._activeApps\.size === 0 && !this\.apkOperationBusy/);
   assert.match(engine,/if\(this\.apkOperationBusy\)await this\.emulator\.setPriority\('normal'\)/);
   assert.doesNotMatch(emu,/this\.setPriority\(perf \? 'normal' : 'below'\)/);
+});
+
+
+test('interactive guest requires window focus and rejects System UI ANR even with a resumed Activity',()=>{
+  const {parseGuestWindows}=require('../src/core/guest-ui-health');
+  const pkg='org.fossify.math';
+  const healthy='mCurrentFocus=Window{123 u0 org.fossify.math/.activities.MainActivity}\nmFocusedApp=ActivityRecord{45 u0 org.fossify.math/.activities.MainActivity}';
+  assert.equal(parseGuestWindows(healthy,pkg).ready,true);
+  assert.equal(parseGuestWindows('mCurrentFocus=null\n'+healthy.split('\n')[1],pkg).ready,false);
+  const blocked=parseGuestWindows(healthy+'\nWindow #6 Window{345 u0 Application Not Responding: com.android.systemui}:',pkg);
+  assert.equal(blocked.ready,false);assert.equal(blocked.systemAnr,true);
+  const consent=parseGuestWindows('mCurrentFocus=Window{123 u0 com.google.android.permissioncontroller/.GrantPermissionsActivity}\n'+healthy.split('\n')[1],pkg);
+  assert.equal(consent.ready,false);assert.equal(consent.permissionPrompt,true);
+  assert.equal(parseGuestWindows('mCurrentFocus=Window{123 u0 org.fossify.math.other/.Main}',pkg).ready,false);
+});
+test('guest UI polling verifies ownership and waits for consecutive healthy observations',async()=>{
+  const {waitGuestUi}=require('../src/core/guest-ui-health');
+  let clock=0,checks=0,samples=0,diagnostics=0;
+  const pkg='org.fossify.math';
+  const client={shell:async cmd=>{assert.equal(cmd,'dumpsys window');samples++;
+    return samples===1?'Window #6 Window{345 u0 Application Not Responding: com.android.systemui}:':
+      'mCurrentFocus=Window{123 u0 org.fossify.math/.Main}';}};
+  const opt={pkg,checkGuest:async()=>checks++,now:()=>clock,pause:async()=>{clock+=2000;},onDiagnostic:()=>diagnostics++,timeoutMs:6000};
+  assert.equal((await waitGuestUi(client,opt)).status,'ready');
+  assert.equal(samples,3);assert.equal(checks,6);assert.equal(diagnostics,1);
+  const stuck={shell:async()=> 'Window #6 Window{345 u0 Application Not Responding: com.android.systemui}:'};
+  assert.match((await waitGuestUi(stuck,opt)).error,/System UI is not responding/);
+  await assert.rejects(waitGuestUi(client,{...opt,checkGuest:async()=>{throw Error('owner changed');}}),/owner changed/);
 });

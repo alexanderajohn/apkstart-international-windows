@@ -624,7 +624,10 @@ window.ASI_CATALOGS = {
     "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android has not confirmed package removal. The app record has been retained; check Android and retry.",
     "Embedded window (experimental)": "Embedded window (experimental)",
     "Native Android window (recommended)": "Native Android window (recommended)",
-    "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens.": "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens."
+    "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens.": "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens.",
+    "Android System UI is not responding. Restart Android from Runtime Manager; installed app data has been retained.": "Android System UI is not responding. Restart Android from Runtime Manager; installed app data has been retained.",
+    "Android app did not acquire input focus. Check the Android window and Runtime Manager.": "Android app did not acquire input focus. Check the Android window and Runtime Manager.",
+    "Android System UI ANR observed; waiting for a healthy window.": "Android System UI ANR observed; waiting for a healthy window."
   },
   "vi": {
     "设置": "Cài đặt",
@@ -1251,7 +1254,10 @@ window.ASI_CATALOGS = {
     "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android chưa xác nhận gỡ ứng dụng. Thông tin ứng dụng vẫn được giữ lại; hãy kiểm tra Android rồi thử lại.",
     "Embedded window (experimental)": "Cửa sổ nhúng (thử nghiệm)",
     "Native Android window (recommended)": "Cửa sổ Android riêng (khuyến nghị)",
-    "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens.": "Khuyến nghị cửa sổ riêng để tránh lỗi tương thích hiển thị của chế độ nhúng. Chế độ nhúng đang thử nghiệm. Thay đổi có hiệu lực ở lần mở ứng dụng tiếp theo."
+    "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens.": "Khuyến nghị cửa sổ riêng để tránh lỗi tương thích hiển thị của chế độ nhúng. Chế độ nhúng đang thử nghiệm. Thay đổi có hiệu lực ở lần mở ứng dụng tiếp theo.",
+    "Android System UI is not responding. Restart Android from Runtime Manager; installed app data has been retained.": "Giao diện hệ thống Android không phản hồi. Khởi động lại Android trong Trình quản lý Runtime; dữ liệu ứng dụng đã được giữ nguyên.",
+    "Android app did not acquire input focus. Check the Android window and Runtime Manager.": "Ứng dụng Android chưa nhận được thao tác nhập. Hãy kiểm tra cửa sổ Android và Trình quản lý Runtime.",
+    "Android System UI ANR observed; waiting for a healthy window.": "Android System UI chưa phản hồi; đang chờ cửa sổ hoạt động ổn định."
   },
   "zh-CN": {
     "设置": "设置",
@@ -1878,6 +1884,9 @@ window.ASI_CATALOGS = {
     "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android 尚未确认卸载。已保留应用记录，请检查 Android 后重试。",
     "Embedded window (experimental)": "嵌入窗口（实验性）",
     "Native Android window (recommended)": "独立 Android 窗口（推荐）",
-    "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens.": "推荐独立窗口以避免嵌入显示兼容性问题。嵌入模式为实验功能，下次打开应用时生效。"
+    "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens.": "推荐独立窗口以避免嵌入显示兼容性问题。嵌入模式为实验功能，下次打开应用时生效。",
+    "Android System UI is not responding. Restart Android from Runtime Manager; installed app data has been retained.": "Android 系统界面无响应。请在运行时管理器中重启 Android；已保留应用数据。",
+    "Android app did not acquire input focus. Check the Android window and Runtime Manager.": "Android 应用未获得输入焦点。请检查 Android 窗口和运行时管理器。",
+    "Android System UI ANR observed; waiting for a healthy window.": "Android 系统界面无响应，正在等待窗口恢复。"
   }
 };

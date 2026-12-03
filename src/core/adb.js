@@ -831,6 +831,13 @@ class AdbClient {
    * 全部是 settings 级命令，一次几百毫秒，重复调用无害。
    */
   async prepareForeground() {
+    // Native mode uses Android's own display and System UI. In particular do
+    // not rewrite immersive mode, density, animations, or networking settings
+    // while the guest is recovering from cold boot.
+    if(store.getSettings().display?.windowEmbed===false){
+      await this.shell('dumpsys deviceidle unforce; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard',{timeout:15000});
+      return true;
+    }
     // 以前是 7 条命令串行发，每条都要新起一个 adb 进程（Windows 上 150~250ms），
     // 合计 1~1.7 秒，全压在「点开应用」的等待里。合成一条 shell 后只剩一次往返。
     const cmds = [
@@ -848,9 +855,11 @@ class AdbClient {
       // 部分应用据此自我判定离线、拒绝加载内容。换成国内返回 204 的端点。
       // 每次启动都写一次（幂等、单条 shell 里，几乎零成本），这样即使从旧快照
       // 恢复、或用户手动改过系统设置，也能自动纠正回来。
-      'settings put global captive_portal_http_url http://connect.rom.miui.com/generate_204',
-      'settings put global captive_portal_https_url https://connect.rom.miui.com/generate_204',
-      'settings put global captive_portal_mode 0',
+      // Regional probe endpoints are opt-in; do not disable Android network validation.
+      ...(store.getSettings().engine?.fastDns===true?[
+        'settings put global captive_portal_http_url http://connect.rom.miui.com/generate_204',
+        'settings put global captive_portal_https_url https://connect.rom.miui.com/generate_204',
+      ]:[]),
       // 注意：这里不要再写 wm user-rotation / accelerometer_rotation。
       // 方向由 setOrientation / resetDisplayOverrides 按当前横竖屏状态统一定，
       // 在这里写死 lock 0 会把横屏方向覆盖回竖屏（画面躺倒）。

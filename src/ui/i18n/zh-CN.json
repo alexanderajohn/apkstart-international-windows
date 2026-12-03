@@ -623,5 +623,8 @@
   "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android 尚未确认卸载。已保留应用记录，请检查 Android 后重试。",
   "Embedded window (experimental)": "嵌入窗口（实验性）",
   "Native Android window (recommended)": "独立 Android 窗口（推荐）",
-  "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens.": "推荐独立窗口以避免嵌入显示兼容性问题。嵌入模式为实验功能，下次打开应用时生效。"
+  "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens.": "推荐独立窗口以避免嵌入显示兼容性问题。嵌入模式为实验功能，下次打开应用时生效。",
+  "Android System UI is not responding. Restart Android from Runtime Manager; installed app data has been retained.": "Android 系统界面无响应。请在运行时管理器中重启 Android；已保留应用数据。",
+  "Android app did not acquire input focus. Check the Android window and Runtime Manager.": "Android 应用未获得输入焦点。请检查 Android 窗口和运行时管理器。",
+  "Android System UI ANR observed; waiting for a healthy window.": "Android 系统界面无响应，正在等待窗口恢复。"
 }

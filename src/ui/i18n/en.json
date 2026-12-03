@@ -623,5 +623,8 @@
   "Android has not confirmed package removal. Keep the catalog and retry verification.": "Android has not confirmed package removal. The app record has been retained; check Android and retry.",
   "Embedded window (experimental)": "Embedded window (experimental)",
   "Native Android window (recommended)": "Native Android window (recommended)",
-  "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens.": "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens."
+  "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens.": "Native windows are recommended to avoid embedded display compatibility problems. Embedded mode is experimental. Changes apply the next time an app opens.",
+  "Android System UI is not responding. Restart Android from Runtime Manager; installed app data has been retained.": "Android System UI is not responding. Restart Android from Runtime Manager; installed app data has been retained.",
+  "Android app did not acquire input focus. Check the Android window and Runtime Manager.": "Android app did not acquire input focus. Check the Android window and Runtime Manager.",
+  "Android System UI ANR observed; waiting for a healthy window.": "Android System UI ANR observed; waiting for a healthy window."
 }

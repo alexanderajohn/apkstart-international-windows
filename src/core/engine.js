@@ -1107,6 +1107,7 @@ class Runtime {
    * 只在真的不一致时写 settings，正常情况下每 60 秒只有一次只读 shell。
    */
   async _healOrientation() {
+    if(this.settings.display?.windowEmbed===false)return;
     if (!this.emulator || !this.emulator.running()) return;
     const wantLand = !!this.settings.display.landscape;
     const panelLand = typeof this.emulator.panelLandscape === 'function'

@@ -1178,7 +1178,7 @@ async function launchOne(pkg) {
         // the original correction, scoped to this Profile and window.
         setTimeout(() => {
           if (!ownsLaunchWindow()) return;
-          runtime._healOrientation?.().catch(() => {});
+          if(!appWin.detachedMode)runtime._healOrientation?.().catch(() => {});
           learnAppOrientation(pkg).catch(() => {});
         }, 1800);
       },
@@ -1263,7 +1263,8 @@ async function launchOne(pkg) {
       winAgent.setPerformanceMode(game).catch(() => {});
     }
     send('app:launched', { package: pkg, engine: r.engine });
-    appLog(`launch ok ${pkg} ${attachMode}=${embedded}`);
+    if(r.permissionPending)appLog(`launch permission pending ${pkg} ${attachMode}=${embedded}`);
+    else appLog(`launch ok ${pkg} ${attachMode}=${embedded}`);
     // 软件模拟下第一次启动应用时提醒一次：这时候用户已经开始等了，横幅/自检项
     // 都在设置里，很可能压根没看到。系统通知能盖在应用窗口上面，是最有效的告知点。
     if (!accelWarned) {
@@ -1278,7 +1279,7 @@ async function launchOne(pkg) {
     }
     // 兜底：如果 early attach 没触发 splashDone（比如嵌入模式），这里补一次
     if (typeof splashDone === 'function') splashDone();
-    return { ok: true, embedded };
+    return { ok: true, embedded, permissionPending:!!r.permissionPending };
   } catch (e) {
     appLog(`launch failed ${pkg}: ${e && (e.stack || e.message)}`);
     // Finish an in-flight attachment before parking the failed window.

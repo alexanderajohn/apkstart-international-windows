@@ -535,6 +535,9 @@ jobs:
             ${{ runner.temp }}/desktop-evidence.json
             ${{ runner.temp }}/desktop-calculator-*.png
             ${{ runner.temp }}/desktop-calculator-*.state.txt
+            ${{ runner.temp }}/desktop-calculator-*.anr.txt
+            ${{ runner.temp }}/desktop-calculator-*.events.txt
+            ${{ runner.temp }}/desktop-calculator-*.cpu.txt
             ${{ runner.temp }}/desktop-layout-*.txt
           retention-days: 14
           if-no-files-found: warn

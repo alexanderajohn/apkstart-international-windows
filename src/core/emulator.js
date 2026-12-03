@@ -992,9 +992,10 @@ class EmulatorEngine {
     // 系统就一直给网络打「!」标记（已连接但无法访问互联网）。部分应用会因此
     // 自我判定为离线、拒绝加载内容。换成一个返回 204 的国内端点即可。
     const tune = async () => {
+      if(this.settings?.engine?.fastDns!==true)return;
       await sh('settings put global captive_portal_http_url http://connect.rom.miui.com/generate_204');
       await sh('settings put global captive_portal_https_url https://connect.rom.miui.com/generate_204');
-      await sh('settings put global captive_portal_mode 0');
+      // Keep Android's captive-portal verification enabled.
     };
     // 已经连上就别折腾了
     if (/Wifi is connected/i.test(await sh('cmd wifi status'))) {
@@ -1496,7 +1497,9 @@ class EmulatorEngine {
       if (await client.deviceState() !== 'device') return false;
       const output = await client.shell('getprop sys.boot_completed; pm path android', { timeout: 10000 });
       const [boot, ...paths] = output.trim().split(/\r?\n/);
-      return boot === '1' && paths.some(line => /^package:\/\S+$/.test(line));
+      if(boot!=='1'||!paths.some(line=>/^package:\/\S+$/.test(line)))return false;
+      const ui=await require('./guest-ui-health').readGuestUi(client);
+      return ui.ready&&!ui.systemAnr;
     } catch (_) {
       return false;
     }
