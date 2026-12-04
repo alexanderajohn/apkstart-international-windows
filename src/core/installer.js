@@ -134,6 +134,22 @@ class Installer {
       ? verifyOwnerWhenReady(client, store.profiles, expectedProfileId, owner)
       : assertProfileGuest({ expectedProfileId, getProfileId: () => store.profiles.currentId(), client, serial, engine: rt.engine });
     if (owner) {
+      // boot_completed and Package Manager alone do not establish interactive
+      // readiness. On cold boot, let the same guest settle before the first
+      // APK write; installing during System UI startup can amplify overload.
+      if(store.getSettings().display?.windowEmbed===false){
+        onProgress({stage:'runtime',message:'Waiting for a stable Android system interface…'});
+        const ui=await waitGuestUi(client,{
+          checkGuest:()=>verifyOwner(client,store.profiles,expectedProfileId,owner),
+          timeoutMs:120000,intervalMs:5000,minStableMs:rt.reused?5000:15000,
+          onDiagnostic:message=>onProgress({stage:'runtime',message})
+        });
+        if(!ui.ready){
+          this.runtime.emulator.snapshotWorthSaving=false;
+          this.runtime.emulator.invalidateSnapshot();
+          throw Error(ui.error);
+        }
+      }
       onProgress({stage:'runtime',message:'Waiting for a stable Android package manager…'});
       if (!await waitForInstallReady(client,checkGuest))
         throw Error('Android Package Manager is not stable. Check the runtime connection before retrying.');
@@ -454,7 +470,7 @@ class Installer {
     const inspectUi=owner&&nativeDisplay;
     if(inspectUi){
       onMark('checking Android window and input readiness');
-      const health=await waitGuestUi(rt.client,{checkGuest,timeoutMs:60000,onDiagnostic:onLog});
+      const health=await waitGuestUi(rt.client,{checkGuest,timeoutMs:90000,intervalMs:3000,minStableMs:6000,onDiagnostic:onLog});
       if(!health.ready){
         this.runtime.emulator.snapshotWorthSaving=false;
         this.runtime.emulator.invalidateSnapshot();

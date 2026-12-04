@@ -468,7 +468,7 @@ async function restartForOrientation(landscape, { reloadApp = true } = {}) {
     await runtime.stop({ graceful: false }).catch(() => {});
     appLog(`rotate -> landscape=${landscape} restarting runtime`);
     const rt = await runtime.ensure({
-      onLog: (m) => { send('runtime:log', m); appLog(`  rt ${m}`); },
+      onLog: (m) => { send('runtime:log', m); appLog(`  rt ${translateSystem(m, 'en')}`); },
     });
     if (!rt || !rt.ok) return false;
     await runtime.waitForNetwork({ onLog: () => {}, timeoutMs: 25000 }).catch(() => null);
@@ -998,7 +998,7 @@ async function runInstall(filePath, {openAfterInstall = false} = {}) {
         appLog('APK installation stage ' + lastStage);
       }
       if (progress.stage === 'runtime' || progress.stage === 'shortcut-warn' || progress.stage === 'install-reconnect') {
-        const detail = require('./core/diagnostic-privacy').redactText(progress.message).replace(/[\r\n]+/g, ' ').slice(0, 500);
+        const detail = require('./core/diagnostic-privacy').redactText(translateSystem(progress.message, 'en')).replace(/[\r\n]+/g, ' ').slice(0, 500);
         appLog('APK installation ' + progress.stage + ': ' + detail);
       }
       send('install:progress', progress);
@@ -1158,7 +1158,7 @@ async function launchOne(pkg) {
 
     const r = await installer.launch(pkg, {
       onLog: (m) => {
-        send('runtime:log', m); appLog(`  rt ${m}`);
+        send('runtime:log', m); appLog(`  rt ${translateSystem(m, 'en')}`);
         // 同步到开机动画
         if (typeof splashProgress === 'function') splashProgress({ message: m });
       },

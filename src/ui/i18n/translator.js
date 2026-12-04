@@ -16,6 +16,12 @@ function t(value, code) {
   if (Object.prototype.hasOwnProperty.call(dict, source)) return match[1] + dict[source] + match[3];
   // Stable safety errors emitted by the runtime rather than UI catalog keys.
   const safetyErrors = {
+    "Waiting for a stable Android system interface…": {"en":"Waiting for a stable Android system interface…","vi":"Đang chờ giao diện hệ thống Android ổn định…","zh-CN":"正在等待 Android 系统界面稳定…"},
+    "Android System UI ANR observed; waiting for a healthy window.": {"en":"Android System UI is not responding; waiting for recovery.","vi":"Giao diện hệ thống Android không phản hồi; đang chờ phục hồi.","zh-CN":"Android 系统界面无响应；正在等待恢复。"},
+    "Android System UI is not responding. Restart Android from Runtime Manager; installed app data has been retained.": {"en":"Android System UI is not responding. Restart Android from Runtime Manager; installed app data has been retained.","vi":"Giao diện hệ thống Android không phản hồi. Khởi động lại Android trong Trình quản lý runtime; dữ liệu ứng dụng đã cài vẫn được giữ nguyên.","zh-CN":"Android 系统界面无响应。请在运行时管理器中重启 Android；已保留应用数据。"},
+    "Android app did not acquire input focus. Check the Android window and Runtime Manager.": {"en":"Android did not acquire input focus. Check the Android window and Runtime Manager.","vi":"Android chưa nhận được tiêu điểm nhập liệu. Hãy kiểm tra cửa sổ Android và Trình quản lý runtime.","zh-CN":"Android 未获得输入焦点。请检查 Android 窗口和运行时管理器。"},
+    "未匹配到任何驱动，按默认参数启动": {"en":"No matching driver; starting with default settings.","vi":"Không có driver phù hợp; khởi động với cấu hình mặc định.","zh-CN":"未匹配到任何驱动，按默认参数启动"},
+    "正在准备安卓运行时…": {"en":"Preparing Android runtime…","vi":"Đang chuẩn bị môi trường Android…","zh-CN":"正在准备安卓运行时…"},
     'AVD lock is held or stale. Close the owning emulator before starting this Profile.': {
       en: 'Android Profile is locked. Close Android Emulator and retry. If it is no longer visible, restart Windows; do not delete the Profile.',
       vi: 'Môi trường Android đang bị khóa. Hãy đóng Android Emulator rồi thử lại. Nếu không thấy tiến trình, khởi động lại Windows; không xóa Profile.',

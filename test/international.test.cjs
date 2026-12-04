@@ -638,3 +638,33 @@ test('guest UI polling verifies ownership and waits for consecutive healthy obse
   assert.match((await waitGuestUi(stuck,opt)).error,/System UI is not responding/);
   await assert.rejects(waitGuestUi(client,{...opt,checkGuest:async()=>{throw Error('owner changed');}}),/owner changed/);
 });
+
+
+test('cold-start health gate requires elapsed stability and resets on transient ADB disconnect',async()=>{
+  const {waitGuestUi,parseGuestWindows}=require('../src/core/guest-ui-health');
+  const healthy='mCurrentFocus=Window{123 u0 com.android.launcher/.Launcher}';
+  const systemAnr='Window #8 Window{321 u0 Application Not Responding: system}:';
+  assert.equal(parseGuestWindows(healthy+'\n'+systemAnr).systemAnr,true);
+  let clock=0,samples=0;
+  const result=await waitGuestUi({shell:async()=>{samples++;return healthy;}},{
+    checkGuest:async()=>{if(clock===5000)throw Object.assign(Error('device offline'),{code:'ADB_DISCONNECTED'});},
+    now:()=>clock,pause:async()=>{clock+=5000;},intervalMs:5000,minStableMs:15000,timeoutMs:30000
+  });
+  assert.equal(result.status,'ready');
+  assert.equal(clock,25000);
+  assert.equal(samples,5);
+  await assert.rejects(waitGuestUi({shell:async()=>healthy},{
+    checkGuest:async()=>{throw Error('Android boot identity changed');}
+  }),/boot identity changed/);
+});
+test('new runtime health messages are localized without Chinese in English and Vietnamese',()=>{
+  const {t}=require('../src/ui/i18n/translator');
+  for(const message of ['Waiting for a stable Android system interface…',
+    'Android System UI is not responding. Restart Android from Runtime Manager; installed app data has been retained.',
+    'Android app did not acquire input focus. Check the Android window and Runtime Manager.']){
+    assert.equal(/[\u3400-\u9fff]/u.test(t(message,'en')),false);
+    assert.equal(/[\u3400-\u9fff]/u.test(t(message,'vi')),false);
+    assert.notEqual(t(message,'vi'),message);
+    assert.match(t(message,'zh-CN'),/[\u3400-\u9fff]/u);
+  }
+});
