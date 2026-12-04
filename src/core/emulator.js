@@ -371,7 +371,7 @@ class EmulatorEngine {
     // 注意：这里只作废**快照**，绝不能顺手 -wipe-data —— 用户数据里是已装的应用和存档。
     const key = `${doctor.snapshotKey({
       dataMB, emulatorVersion: this._emuVersion || '', api, tag,
-    }, choice.dir)}|${screen.w}x${screen.h}@${screen.dpi}|${cores}cpu|${memoryMB}mb`;
+    }, choice.dir)}|${screen.w}x${screen.h}@${screen.dpi}|${cores}cpu|${memoryMB}mb|gpu=${gpu}|accel=${accel}`;
     const keyFile = path.join(avdDir, 'snapshot.key');
     let prevKey = '';
     try { prevKey = fs.readFileSync(keyFile, 'utf8').trim(); } catch (_) { /* 首次 */ }

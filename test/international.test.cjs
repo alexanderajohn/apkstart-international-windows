@@ -681,7 +681,7 @@ test('software renderer uses compact automatic display with host CPU headroom',(
   const {chooseProfile}=require('../src/core/doctor');
   const opts={host:{totalMB:16384,freeMB:12000,cores:4,tmp:root},accel:{ok:true},emulatorVersion:'37.3.10',diskMB:60000,gpuVendor:'virtual'};
   const p=chooseProfile(opts);
-  assert.equal(p.gpu,'software');assert.equal(p.softwareRendering,true);
+  assert.equal(p.gpu,'swiftshader');assert.equal(p.softwareRendering,true);
   assert.deepEqual(p.lcd,{w:540,h:960,dpi:240});assert.equal(p.cores,3);
   assert.equal(p.bootTimeoutMs,420000);
   const save=chooseProfile({...opts,settings:{engine:{resourceMode:'save'}}});
@@ -692,6 +692,24 @@ test('software renderer uses compact automatic display with host CPU headroom',(
   assert.equal(hardware.softwareRendering,false);assert.equal(hardware.lcd.w,720);
   const constrained=chooseProfile({...opts,host:{...opts.host,freeMB:3500}});
   assert.equal(constrained.cores,2);
+  // Keep the empirically tested preference narrow; user and older-version
+  // choices remain available and GPU failure fallbacks never wipe data.
+  const {gpuCandidates,planVariants}=require('../src/core/doctor');
+  assert.equal(gpuCandidates('37.3.10.0','virtual')[0],'swiftshader');
+  assert.equal(gpuCandidates('37.3.8.0','virtual')[0],'software');
+  assert.equal(gpuCandidates('35.1.4.0','virtual')[0],'swiftshader_indirect');
+  assert.equal(gpuCandidates('37.3.10.0','nvidia')[0],'host');
+  assert.equal(gpuCandidates('37.3.10.0','intel')[0],'host');
+  assert.equal(gpuCandidates('37.3.10.0','amd')[0],'swangle');
+  assert.equal(chooseProfile({...opts,overrides:{gpuMode:'software'}}).gpu,'software');
+  assert.equal(chooseProfile({...opts,overrides:{gpuMode:'host'}}).gpu,'host');
+  const variants=planVariants(p);
+  assert.equal(variants[0].gpu,'swiftshader');
+  assert.ok(variants.some(v=>v.gpu==='swangle'));
+  assert.ok(variants.every(v=>v.wipe===false));
+  const emulator=fs.readFileSync(path.join(root,'src/core/emulator.js'),'utf8');
+  assert.ok(emulator.includes('|gpu=${gpu}|accel=${accel}'));
+  assert.match(emulator,/if \(snapshotStale \|\| wipe\) this\.invalidateSnapshot\(\)/);
 });
 test('fresh guest shutdown is requested once, never on changed ownership, never force-killed',async()=>{
   const {requestFreshGuestStop}=require('../src/core/guest-ui-health');

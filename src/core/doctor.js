@@ -122,8 +122,14 @@ function gpuCandidates(emulatorVersion, vendor = detectGpuVendor()) {
     ? ['host', 'swangle', 'software', 'swiftshader']
     : ['host', 'swiftshader_indirect', 'swiftshader'];
   if (vendor === 'virtual') {
-    const software = modern ? 'software' : 'swiftshader_indirect';
-    return [software, ...base.filter(mode => mode !== software)];
+    // Matched official SDK controls on Windows: Emulator 37.3.10,
+    // Play Store Android 14, WHPX, 3 vCPU, 3072 MB, 540x960.
+    // Explicit swiftshader passed boot/install/launch/relaunch/uninstall;
+    // automatic software had persistent system ANRs. Keep this preference
+    // scoped to the observed emulator version and virtual display adapters.
+    const preferred = major === 37 && minor === 3 && patch === 10
+      ? 'swiftshader' : modern ? 'software' : 'swiftshader_indirect';
+    return [preferred, ...base.filter(mode => mode !== preferred)];
   }
   if (vendor === 'amd' && modern) {
     // AMD 驱动在某些版本下 host 模式会 GL 初始化失败，把 swangle 提到前面
