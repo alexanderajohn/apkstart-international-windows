@@ -6,6 +6,18 @@ const {promisify}=require('node:util');
 const {setTimeout:delay}=require('node:timers/promises');
 const run=promisify(execFile),gpu=process.env.ASI_BASELINE_GPU,tag=process.env.ASI_BASELINE_IMAGE;
 const pkg='org.fossify.math',name='asi_stock_baseline',serial='emulator-5560';
+// Windows adb console output can contain CR CR LF, not just CR LF.
+// Normalize line separators only. The AVD name and success token remain exact.
+const normalizeSdkText=text=>String(text).replace(/\r+\n/g,'\n').trim();
+const assertAvdName=(text,expected)=>assert.equal(normalizeSdkText(text),expected+'\nOK');
+function selfTest(){
+  for(const ending of ['\n','\r\n','\r\r\n'])assertAvdName(name+ending+'OK'+ending,name);
+  assert.throws(()=>assertAvdName('different_avd\r\r\nOK',name));
+  assert.throws(()=>assertAvdName(name+'\r\r\nKO',name));
+  assert.throws(()=>assertAvdName(name+'\r\r\nOK\r\r\nextra',name));
+  assert.equal(normalizeSdkText('1\r\r\npackage:/system/base.apk\r\r\nRUNNING_UNLOCKED\r\r\n'),'1\npackage:/system/base.apk\nRUNNING_UNLOCKED');
+  console.log('SDK_TEXT_PARSER_SELF_TEST_OK');
+}
 async function main(){
   assert(process.platform==='win32'&&process.env.GITHUB_ACTIONS==='true'&&process.env.TEST_RUNNER_ENVIRONMENT==='github-hosted','Disposable Windows CI only');
   assert(['software','swiftshader'].includes(gpu));
@@ -29,7 +41,7 @@ async function main(){
   const image='system-images;android-34;'+tag+';x86_64';
   const report={scope:'Stock SDK only, not release validation',revision:process.env.GITHUB_SHA,gpu,image,phases:[],complete:false};
   const save=()=>fs.writeFileSync(path.join(out,'result.json'),JSON.stringify(report,null,2)+'\n');
-  const hostCmd=async(args,timeout=15000)=>(await run(adb,['-P','5045',...args],{timeout,windowsHide:true,maxBuffer:8*1024*1024})).stdout.trim();
+  const hostCmd=async(args,timeout=15000)=>normalizeSdkText((await run(adb,['-P','5045',...args],{timeout,windowsHide:true,maxBuffer:8*1024*1024})).stdout);
   const cmd=(args,timeout=15000)=>hostCmd(['-s',serial,...args],timeout);
   let previousState='',serverStarted=false;
   const transport=async()=>{
@@ -56,7 +68,7 @@ async function main(){
     catch(e){step.status='failed';step.error=String(e.message).slice(0,1000);throw e;}
     finally{save();console.log(JSON.stringify(step));}
   }
-  async function checkAvd(){assert.equal((await cmd(['emu','avd','name'])).replace(/\r\n/g,'\n'),name+'\nOK');}
+  async function checkAvd(){assertAvdName(await cmd(['emu','avd','name']),name);}
   async function capture(label){
     for(const [file,args] of [['window',['shell','dumpsys','window']],['cpu',['shell','dumpsys','cpuinfo']],['anr',['shell','dumpsys','activity','lastanr']],['events',['logcat','-d','-b','events','-t','300']]]){
       try{await checkAvd();fs.writeFileSync(path.join(out,label+'-'+file+'.txt'),await cmd(args,12000));}catch(_){console.log(file+' unavailable');}
@@ -171,4 +183,5 @@ async function main(){
     // Do not upload or print adbkey/adbkey.pub. The runner destroys the job-local identity.
   }
 }
-main().catch(e=>{console.error(e.message);process.exitCode=1;});
+if(process.argv.includes('--self-test'))selfTest();
+else main().catch(e=>{console.error(e.message);process.exitCode=1;});

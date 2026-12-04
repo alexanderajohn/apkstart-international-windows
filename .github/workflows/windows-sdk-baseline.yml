@@ -33,8 +33,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Validate control script syntax
-        run: node --check scripts/asi/windows-sdk-baseline.cjs
+      - name: Validate control script syntax and console response parser
+        shell: pwsh
+        run: |
+          node --check scripts/asi/windows-sdk-baseline.cjs
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          node scripts/asi/windows-sdk-baseline.cjs --self-test
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
       - name: Install official Android SDK and verify fixture
         shell: pwsh
         run: |

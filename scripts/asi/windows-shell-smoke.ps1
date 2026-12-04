@@ -65,6 +65,22 @@ public static class ShellWindowState {
   [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hwnd);
+  [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr h,int index);
+  [DllImport("user32.dll")] private static extern IntPtr GetSystemMenu(IntPtr h,bool revert);
+  [DllImport("user32.dll")] private static extern uint GetMenuState(IntPtr menu,uint item,uint flags);
+  [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr h,uint flags);
+  public static string DescribeState(IntPtr h) {
+    if(!IsWindow(h))return "window-missing";
+    uint pid; GetWindowThreadProcessId(h,out pid);
+    var menu=GetSystemMenu(h,false); Rect rect; GetWindowRect(h,out rect);
+    uint max=menu==IntPtr.Zero?0xffffffffu:GetMenuState(menu,0xF030,0);
+    uint min=menu==IntPtr.Zero?0xffffffffu:GetMenuState(menu,0xF020,0);
+    uint restore=menu==IntPtr.Zero?0xffffffffu:GetMenuState(menu,0xF120,0);
+    return String.Format("pid={0} class={1} root={2} visible={3} minimized={4} maximized={5} style=0x{6:X8} exstyle=0x{7:X8} maxMenu=0x{8:X8} minMenu=0x{9:X8} restoreMenu=0x{10:X8} rect={11},{12},{13},{14}",
+      pid,WindowClass(h),GetAncestor(h,2)==h,IsWindowVisible(h),IsIconic(h),IsZoomed(h),
+      unchecked((uint)GetWindowLong(h,-16)),unchecked((uint)GetWindowLong(h,-20)),
+      max,min,restore,rect.left,rect.top,rect.right,rect.bottom);
+  }
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hwnd, int command);
   public static string WindowClass(IntPtr h) { var s=new StringBuilder(256); GetClassName(h,s,s.Capacity); return s.ToString(); }
   public static string Caption(IntPtr h) { var s=new StringBuilder(1024); GetWindowText(h,s,s.Capacity); return s.ToString(); }
@@ -195,17 +211,27 @@ function Get-NativeAppWindows([string]$Label) {
         if([ShellWindowState]::WindowClass($h) -match 'QWindowIcon'){ $h }
     }
 }
+function Save-WindowControlState([IntPtr]$Handle,[string]$Stage) {
+    $description = "$Stage " + [ShellWindowState]::DescribeState($Handle)
+    Write-Host "Native window state: $description"
+    $description | Add-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'desktop-layout-window-controls.txt') -Encoding UTF8
+}
 function Invoke-NativeControl([IntPtr]$Handle,[string]$Label,[uint32]$Command) {
     if(@(Get-NativeAppWindows $Label) -notcontains $Handle){throw 'Native window is no longer the owned Android window'}
+    Save-WindowControlState $Handle ("before-0x{0:X4}" -f $Command)
     if(![ShellWindowState]::NativeCommand($Handle,$Command)){throw "Native window system command failed: $Command"}
 }
 function Assert-WindowState([IntPtr]$Handle, [bool]$Minimized, [bool]$Maximized) {
     $deadline = [datetime]::UtcNow.AddSeconds(10)
     do {
         if ([ShellWindowState]::IsWindow($Handle) -and
-            [ShellWindowState]::IsIconic($Handle) -eq $Minimized -and [ShellWindowState]::IsZoomed($Handle) -eq $Maximized) {return}
+            [ShellWindowState]::IsIconic($Handle) -eq $Minimized -and [ShellWindowState]::IsZoomed($Handle) -eq $Maximized) {
+            Save-WindowControlState $Handle "verified-minimized=$Minimized-maximized=$Maximized"
+            return
+        }
         Start-Sleep -Milliseconds 200
     } until ([datetime]::UtcNow -ge $deadline)
+    Save-WindowControlState $Handle "failed-minimized=$Minimized-maximized=$Maximized"
     throw "Window state did not reach minimized=$Minimized maximized=$Maximized"
 }
 function Open-Apk([string]$Name, [string]$Source, [string]$Package, [string]$ProfileId, [string]$Button, [string]$ProfileField='Profile', [string]$PackageField='Package') {

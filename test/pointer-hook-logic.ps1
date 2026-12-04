@@ -48,6 +48,16 @@ function DrainEvents {
 }
 function Check($ok, $msg) { if (-not $ok) { Write-Output "FAIL=$msg"; exit 1 } }
 
+# Verify the native style conversion without touching any actual window.
+# A former popup/child must become a normal framed taskbar window.
+$popup = [uint32]2415919104
+$native = [uint32](M 'NativeFrameStyle').Invoke($null,[object[]]@($popup))
+Check (($native -band [uint32]3221225472) -eq 0) 'native removes popup and child'
+Check (($native -band [uint32]13565952) -eq [uint32]13565952) 'native enables caption, resize and window controls'
+Check (($native -band [uint32]268435456) -ne 0) 'native preserves visibility'
+Check (($native -band [uint32]16777216) -eq 0) 'native never fakes maximize state'
+$ex = [int](M 'NativeFrameExStyle').Invoke($null,[object[]]@([int]128))
+Check (($ex -band 128) -eq 0 -and ($ex -band 262144) -ne 0) 'native removes tool window and enables taskbar'
 # --- JSON config parsing used by the "hook" command ---
 Check ((M 'L').Invoke($null, [object[]]@('{"cmd":"hook","on":1,"right":1,"wheel":1,"side":0}', 'right')) -eq 1) 'parse right'
 Check ((M 'L').Invoke($null, [object[]]@('{"cmd":"hook","on":1,"right":1,"wheel":1,"side":0}', 'wheel')) -eq 1) 'parse wheel'

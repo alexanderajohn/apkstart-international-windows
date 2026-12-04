@@ -65,6 +65,10 @@ public class ApkAgent
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetSystemMenu(IntPtr h, bool revert);
+    [DllImport("user32.dll")] static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
+    [DllImport("user32.dll")] static extern uint EnableMenuItem(IntPtr menu, uint item, uint flags);
+    [DllImport("user32.dll")] static extern bool DrawMenuBar(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id, HookProc p, IntPtr mod, uint thread);
     [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr h);
@@ -751,21 +755,61 @@ public class ApkAgent
         SetWindowPos(_emu, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
+    // Qt may supply a frameless POPUP/TOOLWINDOW, which is not a normal
+    // overlapped taskbar window even after adding caption bits. Preserve
+    // visibility and window-state bits; never fake WS_MAXIMIZE.
+    static uint NativeFrameStyle(uint style)
+    {
+        return (style & ~(WS_CHILD | WS_POPUP)) |
+            (uint)(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+    }
+
+    static int NativeFrameExStyle(int style)
+    {
+        return (style & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW;
+    }
+
+    static bool EnsureNativeFrame(IntPtr e)
+    {
+        if(e==IntPtr.Zero || !IsWindow(e) || GetAncestor(e,2)!=e)return false;
+        uint pid; GetWindowThreadProcessId(e,out pid);
+        if(!IsOurs(pid))return false;
+        uint current=unchecked((uint)GetWindowLong(e,GWL_STYLE));
+        int ex=GetWindowLong(e,GWL_EXSTYLE);
+        uint desired=NativeFrameStyle(current);
+        int desiredEx=NativeFrameExStyle(ex);
+        bool changed=current!=desired || ex!=desiredEx;
+        if(current!=desired)SetWindowLong(e,GWL_STYLE,unchecked((int)desired));
+        if(ex!=desiredEx)SetWindowLong(e,GWL_EXSTYLE,desiredEx);
+        if(changed && !SetWindowPos(e,IntPtr.Zero,0,0,0,0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE))return false;
+        // A Qt-created system menu can keep the old disabled maximize item
+        // after the native frame style changes. Enable only applicable
+        // existing items; let Windows maintain the actual state transitions.
+        IntPtr menu=GetSystemMenu(e,false);
+        bool menuChanged=false;
+        if(menu!=IntPtr.Zero && !IsIconic(e)){
+            uint min=GetMenuState(menu,0xF020,0);
+            if(min!=0xffffffffu && (min&3u)!=0){EnableMenuItem(menu,0xF020,0);menuChanged=true;}
+            uint max=GetMenuState(menu,0xF030,0);
+            if(!IsZoomed(e) && max!=0xffffffffu && (max&3u)!=0){EnableMenuItem(menu,0xF030,0);menuChanged=true;}
+        }
+        if(changed||menuChanged)DrawMenuBar(e);
+        current=unchecked((uint)GetWindowLong(e,GWL_STYLE));ex=GetWindowLong(e,GWL_EXSTYLE);
+        return current==NativeFrameStyle(current) && ex==NativeFrameExStyle(ex);
+    }
+
     static void Detach()
     {
         if (_emu == IntPtr.Zero || !IsWindow(_emu)) return;
         uint pid; GetWindowThreadProcessId(_emu,out pid);
         if(!IsOurs(pid))return;
-        // Do not reparent an already-native Qt surface.
-        if(GetAncestor(_emu, 2) != _emu)SetParent(_emu, IntPtr.Zero);
-        uint style = (uint)GetWindowLong(_emu, GWL_STYLE);
-        style &= ~WS_CHILD;
-        style |= (uint)(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
-        SetWindowLong(_emu, GWL_STYLE, (int)style);
-        int ex = GetWindowLong(_emu, GWL_EXSTYLE);
-        ex |= WS_EX_APPWINDOW;
-        SetWindowLong(_emu, GWL_EXSTYLE, ex);
-        SetWindowPos(_emu, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+        // Do not reparent or clear the shape of an already-native Qt surface.
+        if(GetAncestor(_emu, 2) != _emu){
+            SetParent(_emu, IntPtr.Zero);
+            SetWindowRgn(_emu,IntPtr.Zero,false);
+        }
+        EnsureNativeFrame(_emu);
         _host=IntPtr.Zero;
         _chromeRender=IntPtr.Zero;
         // 独立窗口模式下要保留句柄：show / layout 都靠它定位真实窗口。
@@ -1400,15 +1444,20 @@ public class ApkAgent
                         }
                         else
                         {
-                            // 先确保它是可见的顶层窗口（WS_CHILD 已被 Detach 摘掉）
-                            ShowWindow(_emu, 5);
                             uint pid;GetWindowThreadProcessId(_emu,out pid);
-                            bool positioned = _detachedMode && IsOurs(pid) && GetAncestor(_emu,2)==_emu &&
-                                SetWindowPos(_emu, HWND_TOP,
-                                    (int)L(line, "x"), (int)L(line, "y"),
-                                    (int)L(line, "w"), (int)L(line, "h"),
-                                    SWP_SHOWWINDOW);
-                            Reply(sock, "{\"ok\":" + (positioned && IsWindowVisible(_emu) ? "true" : "false") + "}");
+                            bool owned=_detachedMode && IsWindow(_emu) && IsOurs(pid) && GetAncestor(_emu,2)==_emu;
+                            bool positioned=false, framed=false;
+                            if(owned){
+                                ShowWindow(_emu,5);
+                                positioned=SetWindowPos(_emu,HWND_TOP,
+                                    (int)L(line,"x"),(int)L(line,"y"),
+                                    (int)L(line,"w"),(int)L(line,"h"),SWP_SHOWWINDOW);
+                                // Reapply frame once after Qt has shown/resized the
+                                // surface. Do not poll or resize an active window.
+                                framed=EnsureNativeFrame(_emu);
+                            }
+                            Reply(sock,"{\"ok\":"+(positioned && IsWindowVisible(_emu)?"true":"false")+
+                                ",\"nativeFrame\":"+(framed?"true":"false")+"}");
                         }
                     }
                     else if (cmd == "hook")
