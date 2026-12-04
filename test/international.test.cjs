@@ -668,3 +668,35 @@ test('new runtime health messages are localized without Chinese in English and V
     assert.match(t(message,'zh-CN'),/[\u3400-\u9fff]/u);
   }
 });
+
+
+test('software renderer uses compact automatic display with host CPU headroom',()=>{
+  const {chooseProfile}=require('../src/core/doctor');
+  const opts={host:{totalMB:16384,freeMB:12000,cores:4,tmp:root},accel:{ok:true},emulatorVersion:'37.3.10',diskMB:60000,gpuVendor:'virtual'};
+  const p=chooseProfile(opts);
+  assert.equal(p.gpu,'software');assert.equal(p.softwareRendering,true);
+  assert.deepEqual(p.lcd,{w:540,h:960,dpi:240});assert.equal(p.cores,3);
+  assert.equal(p.bootTimeoutMs,420000);
+  const save=chooseProfile({...opts,settings:{engine:{resourceMode:'save'}}});
+  assert.equal(save.cores,2);
+  const manual=chooseProfile({...opts,overrides:{cores:2},settings:{engine:{renderSize:'720x1280'}}});
+  assert.equal(manual.cores,2);assert.equal(manual.lcd.w,720);
+  const hardware=chooseProfile({...opts,gpuVendor:'nvidia'});
+  assert.equal(hardware.softwareRendering,false);assert.equal(hardware.lcd.w,720);
+  const constrained=chooseProfile({...opts,host:{...opts.host,freeMB:3500}});
+  assert.equal(constrained.cores,2);
+});
+test('fresh guest shutdown is requested once, never on changed ownership, never force-killed',async()=>{
+  const {requestFreshGuestStop}=require('../src/core/guest-ui-health');
+  let requests=0,checks=0,clock=0,eligible=true;
+  const client={exec:async(args)=>{assert.deepEqual(args,['emu','kill']);requests++;}};
+  const opts={checkGuest:async()=>checks++,stillEligible:()=>eligible,isStopped:async()=>clock>=1000,
+    now:()=>clock,pause:async()=>{clock+=500;},timeoutMs:2000};
+  assert.equal(await requestFreshGuestStop(client,opts),true);
+  assert.equal(requests,1);assert.equal(checks,1);
+  eligible=false;assert.equal(await requestFreshGuestStop(client,opts),false);assert.equal(requests,1);
+  eligible=true;await assert.rejects(requestFreshGuestStop(client,{...opts,checkGuest:async()=>{throw Error('owner changed');}}),/owner changed/);
+  assert.equal(requests,1);
+  clock=0;assert.equal(await requestFreshGuestStop(client,{...opts,isStopped:async()=>false}),false);
+  assert.equal(requests,2);
+});

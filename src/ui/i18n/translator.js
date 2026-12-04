@@ -16,6 +16,8 @@ function t(value, code) {
   if (Object.prototype.hasOwnProperty.call(dict, source)) return match[1] + dict[source] + match[3];
   // Stable safety errors emitted by the runtime rather than UI catalog keys.
   const safetyErrors = {
+    "Android first boot is unhealthy. Retrying one clean boot without deleting data…": {"en":"Android first boot is unhealthy. Retrying one clean boot without deleting data…","vi":"Lần khởi động đầu chưa ổn định. Đang khởi động lạnh lại một lần, không xóa dữ liệu…","zh-CN":"Android 首次启动异常，正在尝试一次冷启动，不删除数据…"},
+    "Android did not close cleanly. Close its window and retry; Profile data was not reset.": {"en":"Android did not close cleanly. Close its window and retry; Profile data was not reset.","vi":"Android chưa đóng an toàn. Hãy đóng cửa sổ rồi thử lại; dữ liệu Profile không bị đặt lại.","zh-CN":"Android 未正常关闭。请关闭窗口后重试；配置文件数据未被重置。"},
     "Waiting for a stable Android system interface…": {"en":"Waiting for a stable Android system interface…","vi":"Đang chờ giao diện hệ thống Android ổn định…","zh-CN":"正在等待 Android 系统界面稳定…"},
     "Android System UI ANR observed; waiting for a healthy window.": {"en":"Android System UI is not responding; waiting for recovery.","vi":"Giao diện hệ thống Android không phản hồi; đang chờ phục hồi.","zh-CN":"Android 系统界面无响应；正在等待恢复。"},
     "Android System UI is not responding. Restart Android from Runtime Manager; installed app data has been retained.": {"en":"Android System UI is not responding. Restart Android from Runtime Manager; installed app data has been retained.","vi":"Giao diện hệ thống Android không phản hồi. Khởi động lại Android trong Trình quản lý runtime; dữ liệu ứng dụng đã cài vẫn được giữ nguyên.","zh-CN":"Android 系统界面无响应。请在运行时管理器中重启 Android；已保留应用数据。"},
@@ -100,6 +102,7 @@ function t(value, code) {
     return t(value,code);
   }
   const rules = [
+    [/^Android launch configuration: (\d+) vCPU, (\d+) MB RAM, (\d+x\d+), GPU (\w+)$/, {en:(c,m,d,g)=>'Android launch configuration: '+c+' vCPU, '+m+' MB RAM, '+d+', GPU '+g,vi:(c,m,d,g)=>'Cấu hình Android: '+c+' vCPU, '+m+' MB RAM, '+d+', GPU '+g}],
     [/^正在开机…\s*(\d+)s$/, {en:s=>'Booting Android… '+s+'s',vi:s=>'Đang khởi động Android… '+s+' giây'}],
     [/^等待 Android 启动…\s*(\d+)s$/, {en:s=>'Waiting for Android… '+s+'s',vi:s=>'Đang chờ Android… '+s+' giây'}],
     [/^Android 内核已启动，等待系统服务就绪…（(\d+)s）$/, {en:s=>'Android kernel started; waiting for system services… '+s+'s',vi:s=>'Kernel Android đã khởi động; đang chờ dịch vụ… '+s+' giây'}],

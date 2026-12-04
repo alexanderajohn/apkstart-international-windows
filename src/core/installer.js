@@ -127,9 +127,9 @@ class Installer {
 
   async finishInstall(rt, meta, staged, bundle, onProgress, expectedProfileId, replace) {
     const filePath = staged.path;
-    const client = rt.client;
-    const serial = client.serial;
-    const owner = rt.engine === 'emulator' ? readOwner(store.profiles, expectedProfileId) : null;
+    let client = rt.client;
+    let serial = client.serial;
+    let owner = rt.engine === 'emulator' ? readOwner(store.profiles, expectedProfileId) : null;
     const checkGuest = () => rt.engine === 'emulator'
       ? verifyOwnerWhenReady(client, store.profiles, expectedProfileId, owner)
       : assertProfileGuest({ expectedProfileId, getProfileId: () => store.profiles.currentId(), client, serial, engine: rt.engine });
@@ -139,11 +139,26 @@ class Installer {
       // APK write; installing during System UI startup can amplify overload.
       if(store.getSettings().display?.windowEmbed===false){
         onProgress({stage:'runtime',message:'Waiting for a stable Android system interface…'});
-        const ui=await waitGuestUi(client,{
+        const waitForStableUi=()=>waitGuestUi(client,{
           checkGuest:()=>verifyOwner(client,store.profiles,expectedProfileId,owner),
-          timeoutMs:120000,intervalMs:5000,minStableMs:rt.reused?5000:15000,
+          timeoutMs:rt.reused?120000:(rt.profile?.softwareRendering?300000:180000),
+          intervalMs:rt.reused?3000:6000,minStableMs:rt.reused?5000:15000,
           onDiagnostic:message=>onProgress({stage:'runtime',message})
         });
+        let ui=await waitForStableUi();
+        // No install session exists yet. Only a verified fresh guest may
+        // receive one orderly cold restart; never replay an APK write.
+        if(!ui.ready && ui.systemAnr && rt.freshData){
+          const next=await this.runtime.restartFreshGuest(rt,expectedProfileId,owner,{
+            onLog:message=>onProgress({stage:'runtime',message})
+          });
+          if(next){
+            rt=next;client=rt.client;serial=client.serial;
+            owner=readOwner(store.profiles,expectedProfileId);
+            await checkGuest();
+            ui=await waitForStableUi();
+          }
+        }
         if(!ui.ready){
           this.runtime.emulator.snapshotWorthSaving=false;
           this.runtime.emulator.invalidateSnapshot();

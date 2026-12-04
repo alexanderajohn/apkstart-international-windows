@@ -189,7 +189,7 @@ function liteProfile({ host = hostInfo(), engine = {} } = {}) {
 
 function chooseProfile({
   host = hostInfo(), accel, emulatorVersion = '', diskMB = 0,
-  port = 5554, adbPort = 5044, overrides = {}, settings = null,
+  port = 5554, adbPort = 5044, overrides = {}, settings = null, gpuVendor = detectGpuVendor(),
 } = {}) {
   const accelOk = !!(accel && accel.ok);
   // 3GB 足够 Android 14 与主流应用；再高只会放大内存占用和 quickboot 快照体积
@@ -236,8 +236,16 @@ function chooseProfile({
     ? clamp(Math.round(wantGB * 1024), 2048, Math.min(262144, dataMaxMB))
     : autoDataMB;
 
-  const gpus = gpuCandidates(emulatorVersion);
+  const gpus = gpuCandidates(emulatorVersion,gpuVendor);
   const gpu = overrides.gpuMode && gpus.includes(overrides.gpuMode) ? overrides.gpuMode : gpus[0];
+  const softwareRendering = /^(?:software|swiftshader(?:_indirect)?|swangle|lavapipe)$/.test(gpu);
+  // Virtual display adapters use the CPU for graphics even with WHPX active.
+  // Give first-boot system services a spare guest CPU when the host has room.
+  // Explicit CPU settings and the low-resource preset still take precedence.
+  if (gpuVendor === 'virtual' && softwareRendering && accelOk && !overrides.cores &&
+      rmode !== 'save' && host.cores >= 4 && host.freeMB >= memoryMB + 2048) {
+    cores = Math.max(cores,Math.min(4,host.cores-1));
+  }
 
   // 渲染分辨率：auto 时按加速状态选（软件模拟降到 540x960 保流畅）
   // 横屏优先：横屏是由「物理面板尺寸」决定的，必须写进 AVD 并重启才生效，
@@ -254,7 +262,7 @@ function chooseProfile({
       const h = wantLandscape ? short : long;
       return { w, h, dpi: short <= 540 ? 240 : (short <= 720 ? 320 : 420) };
     })()
-    : lcdFor({ accelOk, landscape: wantLandscape });
+    : lcdFor({ accelOk, crisp: !softwareRendering, landscape: wantLandscape });
 
   return {
     memoryMB,
@@ -264,6 +272,7 @@ function chooseProfile({
     lcd,
     gpu,
     gpuCandidates: gpus,
+    softwareRendering,
     accel: accelOk ? 'auto' : 'off',
     accelOk,
     port,
@@ -271,7 +280,7 @@ function chooseProfile({
     snapshot: true,
     lite: !!lite,
     // 无加速的纯软件模拟在 Windows 上确实能起来，但 Android 14 冷启动可能 5-10 分钟
-    bootTimeoutMs: accelOk ? 240000 : 600000,
+    bootTimeoutMs: accelOk ? (softwareRendering ? 420000 : 240000) : 600000,
     emulatorVersion,
     host,
   };

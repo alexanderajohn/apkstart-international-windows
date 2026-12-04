@@ -11,6 +11,7 @@ const { spawn, execFile } = require('child_process');
 const net = require('net');
 const fs = require('fs');
 const { identifyGuest, identifyStartedGuest, readOwner, recordOwner, verifyOwner, verifyOwnerWhenReady } = require('./runtime-owner');
+const {requestFreshGuestStop}=require('./guest-ui-health');
 const path = require('path');
 const { AdbClient, isUnauthorizedError } = require('./adb');
 const store = require('./store');
@@ -450,7 +451,7 @@ class Runtime {
       await this.prepare(client);
       // 快照改成「空闲时再存」：立刻存要写 1~3GB，会和用户刚点开的应用抢磁盘 I/O
       this._armSnapshotSave(20000);
-      return { ok: true, client, engine: 'emulator', serial: this.emuSerial, profile: st.profile, network: st.network || null };
+      return { ok: true, client, engine: 'emulator', serial: this.emuSerial, profile: st.profile, network: st.network || null, freshData:st.freshData===true, reused:st.reused===true };
     } catch (e) {
       // 把自动重试/诊断结论原样抛给 UI，避免再包一层含糊的「启动失败」
       return { ok: false, error: e.message, diagnosis: e.diagnosis, report: e.report, attempts: e.attempts };
@@ -904,6 +905,37 @@ class Runtime {
     return p;
   }
 
+  // Only before the first package write on a newly created guest. Do not
+  // restart a reused Profile or interrupt another APK operation, backup or app.
+  async restartFreshGuest(rt,expectedId,owner,{onLog=()=>{}}={}){
+    const eligible=()=>rt?.freshData===true && !rt.reused && rt.engine==='emulator' &&
+      owner?.profileId===expectedId && owner.serial===rt.client?.serial &&
+      store.profiles.currentId()===expectedId && !store.profileSwitching && !store.backupLocked &&
+      this._apkOperations===1 && !this.vmStarting && !this._ensurePromise &&
+      this._activeApps.size===0 && store.getApps().length===0;
+    if(!eligible())return null;
+    const checkGuest=()=>verifyOwner(rt.client,store.profiles,expectedId,owner);
+    await checkGuest();
+    if(!eligible())return null;
+    this.emulator.snapshotWorthSaving=false;
+    this.emulator.invalidateSnapshot();
+    onLog('Android first boot is unhealthy. Retrying one clean boot without deleting data…');
+    const stopped=await requestFreshGuestStop(rt.client,{
+      checkGuest,stillEligible:eligible,
+      isStopped:async()=>!this.emulator.running() && !await this.emulator._consoleAlive()
+    });
+    if(!stopped)throw Error('Android did not close cleanly. Close its window and retry; Profile data was not reset.');
+    if(!eligible())throw Error('Android Profile changed during recovery');
+    this._profileOwnedRuntime=false;
+    this.emulator.forceColdBootOnNextStart();
+    const next=await this.ensure({onLog});
+    if(!next.ok)throw Error(next.error || 'Android cold boot recovery failed');
+    const nextOwner=readOwner(store.profiles,expectedId);
+    if(!nextOwner || nextOwner.boot===owner.boot)throw Error('Cannot verify a new Android boot after recovery');
+    await verifyOwnerWhenReady(next.client,store.profiles,expectedId,nextOwner);
+    return next;
+  }
+
   async _ensureInner({ onLog = () => {} } = {}) {
     const id = store.profiles.currentId();
     const owner = readOwner(store.profiles,id);
@@ -954,7 +986,7 @@ class Runtime {
 
       try {
         const r = await this.boot({ onLog });
-        if (r.ok) return { ok: true, client: r.client, engine: 'emulator', profile: r.profile, network: r.network || null };
+        if (r.ok) return { ok: true, client: r.client, engine: 'emulator', profile: r.profile, network: r.network || null, freshData:r.freshData===true, reused:r.reused===true };
         return {
           ok: false, error: r.error, env,
           diagnosis: r.diagnosis, report: r.report, attempts: r.attempts, exitCode: r.exitCode,

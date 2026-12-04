@@ -58,4 +58,22 @@ async function waitGuestUi(client,{pkg=null,checkGuest,timeoutMs=45000,intervalM
   }
   return {...last,ready:false,status:'blocked',error:last?.systemAnr?SYSTEM_UI_ERROR:FOCUS_ERROR};
 }
-module.exports={parseGuestWindows,readGuestUi,waitGuestUi,SYSTEM_UI_ERROR,FOCUS_ERROR};
+// Send one orderly emulator shutdown request to the same verified fresh
+// guest. Do not kill a process, wipe data, or retry the command on uncertainty.
+async function requestFreshGuestStop(client,{checkGuest,stillEligible,isStopped,pause=sleep,now=Date.now,timeoutMs=45000}={}){
+  if(typeof checkGuest!=='function'||typeof stillEligible!=='function'||typeof isStopped!=='function')
+    throw Error('Fresh Android recovery requires ownership and shutdown checks');
+  if(!stillEligible())return false;
+  await checkGuest();
+  if(!stillEligible())return false;
+  try{await client.exec(['emu','kill'],{timeout:10000});}
+  catch(error){if(!isTransientAdbError(error))throw error;}
+  const deadline=now()+timeoutMs;
+  while(stillEligible()){
+    if(await isStopped())return stillEligible();
+    if(now()>=deadline)return false;
+    await pause(500);
+  }
+  return false;
+}
+module.exports={parseGuestWindows,readGuestUi,waitGuestUi,requestFreshGuestStop,SYSTEM_UI_ERROR,FOCUS_ERROR};

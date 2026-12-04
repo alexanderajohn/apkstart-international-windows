@@ -355,7 +355,7 @@ class EmulatorEngine {
     // 注意：这里只作废**快照**，绝不能顺手 -wipe-data —— 用户数据里是已装的应用和存档。
     const key = `${doctor.snapshotKey({
       dataMB, emulatorVersion: this._emuVersion || '', api, tag,
-    }, choice.dir)}|${screen.w}x${screen.h}@${screen.dpi}`;
+    }, choice.dir)}|${screen.w}x${screen.h}@${screen.dpi}|${cores}cpu|${memoryMB}mb`;
     const keyFile = path.join(avdDir, 'snapshot.key');
     let prevKey = '';
     try { prevKey = fs.readFileSync(keyFile, 'utf8').trim(); } catch (_) { /* 首次 */ }
@@ -663,13 +663,13 @@ class EmulatorEngine {
       const meaning = describeExitCode(code);
       this.log(`emulator exit ${code}${meaning ? `（${meaning}）` : ''}`);
       this._logWrite(logFile, `emulator exit ${code}${meaning ? `（${meaning}）` : ''}\n`);
-      this.proc = null;
+      if (this.proc === proc) this.proc = null;
       onLog(`运行时已退出（code=${code}${meaning ? `，${meaning}` : ''}）`);
     });
     proc.on('error', (e) => {
       this.log(`spawn error: ${e.message}`);
       this._logWrite(logFile, `spawn error: ${e.message}\n`);
-      this.proc = null;
+      if (this.proc === proc) this.proc = null;
     });
 
     // qemu 是 detached 的独立进程，等它真正起来再把优先级降下来。
@@ -1186,6 +1186,7 @@ class EmulatorEngine {
       // eslint-disable-next-line no-await-in-loop
       const port = i === 0 ? startPort : await doctor.freePortPair(startPort + (i * 2));
       const plan = { ...base, port, adbPort, lcd: screen };
+      onLog(`Android launch configuration: ${plan.cores} vCPU, ${plan.memoryMB} MB RAM, ${screen.w}x${screen.h}, GPU ${plan.gpu}`);
       this.port = port;
       // 每轮重置退出码：上一轮 0xC0000005 不能带进下一轮的诊断里
       this.lastExitCode = null;
@@ -1319,7 +1320,8 @@ class EmulatorEngine {
         }
         return {
           ok: true, serial: this.serial, port, accel: accelInfo, logFile,
-          profile, attempts: this.attempts, bootMs, quickBoot: true, network,
+          profile: {...profile, gpu:plan.gpu, softwareRendering:/^(?:software|swiftshader(?:_indirect)?|swangle|lavapipe)$/.test(plan.gpu)}, attempts: this.attempts, bootMs, quickBoot: true, network,
+          freshData: avd.data?.ok === true && avd.data?.created === true && !forceWipe && !plan.wipe && !avd.wipePending,
         };
       }
 
