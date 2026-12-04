@@ -76,4 +76,25 @@ async function requestFreshGuestStop(client,{checkGuest,stillEligible,isStopped,
   }
   return false;
 }
-module.exports={parseGuestWindows,readGuestUi,waitGuestUi,requestFreshGuestStop,SYSTEM_UI_ERROR,FOCUS_ERROR};
+// A failed boot must retire the exact tracked AVD before changing port or GPU.
+// Never force-kill an unverified console or an authorization prompt.
+async function retireBootAttempt({eligible,ownsProcess,consoleAlive,deviceState,readAvd,expectedAvd,client,waitRelease}){
+  if(!eligible())throw Error('Android Profile changed during recovery');
+  if(await consoleAlive()){
+    const checkGuest=async()=>{
+      if(!eligible()||!ownsProcess())throw Error('Cannot verify failed Android startup ownership; close its window before retrying.');
+      const state=await deviceState();
+      if(state==='unauthorized')throw Error('Android debugging authorization is pending. Close Android normally before retrying.');
+      if(await readAvd()!==expectedAvd||!eligible()||!ownsProcess())
+        throw Error('Cannot verify failed Android startup ownership; close its window before retrying.');
+    };
+    const stopped=await requestFreshGuestStop(client,{
+      checkGuest,stillEligible:eligible,isStopped:async()=>!ownsProcess()&&!await consoleAlive()
+    });
+    if(!stopped)throw Error('Android did not close cleanly. Close its window and retry; Profile data was not reset.');
+  }
+  if(!eligible())throw Error('Android Profile changed during recovery');
+  await waitRelease();
+  if(!eligible())throw Error('Android Profile changed during recovery');
+}
+module.exports={parseGuestWindows,readGuestUi,waitGuestUi,requestFreshGuestStop,retireBootAttempt,SYSTEM_UI_ERROR,FOCUS_ERROR};

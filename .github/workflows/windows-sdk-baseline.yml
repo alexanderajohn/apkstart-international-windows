@@ -1,0 +1,57 @@
+name: Independent Windows Android SDK baseline
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/rc2-release-gate]
+    paths:
+      - '.github/workflows/windows-sdk-baseline.yml'
+      - 'scripts/asi/windows-sdk-baseline.cjs'
+permissions:
+  contents: read
+concurrency:
+  group: windows-sdk-baseline-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  baseline:
+    name: Stock Android 14 (${{ matrix.gpu }})
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        gpu: [software, swiftshader]
+    env:
+      ASI_BASELINE_GPU: ${{ matrix.gpu }}
+      TEST_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install official Android SDK and verify fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors | ConvertTo-Json -Compress
+          Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion | ConvertTo-Json -Compress
+          $sdk=Get-ChildItem "$env:ANDROID_HOME/cmdline-tools" -Recurse -Filter sdkmanager.bat | Select-Object -First 1
+          if (!$sdk) {throw 'Android SDK command-line tools missing'}
+          & $sdk.FullName "--sdk_root=$env:ANDROID_HOME" --install 'platform-tools' 'emulator' 'build-tools;35.0.0' 'system-images;android-34;google_apis_playstore;x86_64'
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          $sdk.DirectoryName | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          $fixture=Join-Path $env:RUNNER_TEMP 'baseline-calculator.apk'
+          Invoke-WebRequest -Uri 'https://github.com/FossifyOrg/Calculator/releases/download/1.4.0/calculator-10-foss-release.apk' -OutFile $fixture
+          if ((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne '7c5443c22d6d62c67dfe80df33ea9161ff0fa440f92590bcb45d7008b57613ed') {throw 'Unexpected fixture digest'}
+          java -jar "$env:ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" verify --verbose --print-certs $fixture
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - name: Boot stock AVD, install, focus, relaunch and uninstall
+        run: node scripts/asi/windows-sdk-baseline.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-sdk-baseline-${{ matrix.gpu }}
+          path: ${{ runner.temp }}/windows-sdk-baseline/
+          if-no-files-found: warn
+          retention-days: 14

@@ -18,6 +18,8 @@ const { Provisioner } = require('./provision');
 const { AdbClient } = require('./adb');
 const { readOwner, verifyOwner } = require('./runtime-owner');
 const { recoverAvdLocks, waitForAvdLocks } = require('./avd-locks');
+const { retireBootAttempt } = require('./guest-ui-health');
+const { extractAvd } = require('./runtime-readiness');
 const doctor = require('./doctor');
 const drivers = require('./drivers');
 const userdata = require('./userdata');
@@ -1064,6 +1066,8 @@ class EmulatorEngine {
    * @param {Function} probe 异步回调，返回 'ok' | 'pending' | 'fatal'
    */
   async start({ headless = false, onLog = () => {}, probe = null, maxAttempts = 4 } = {}) {
+    const startupProfile=store.profiles.currentId();
+    const startupAvd=activeAvdName();
     if (this.proc && !this.proc.killed) {
       // 关键：emulator.exe 只是启动器，spawn 完 qemu 自己就退出了，而这个 proc
       // 对象会一直留着（killed 仍是 false）。只看它会把「已经关掉的机器」当成
@@ -1234,8 +1238,29 @@ class EmulatorEngine {
       const forceWipe = !!this._forceWipe;
       this._forceWipe = false;
       // _coldBoot 只对这次 spawn 生效，避免之后每次开机都退化成长时间冷启动
-      this.spawnOnce({ ...plan, wipe: plan.wipe || avd.wipePending || forceWipe }, { headless, onLog, logFile });
+      const {proc:attemptProc}=this.spawnOnce({ ...plan, wipe: plan.wipe || avd.wipePending || forceWipe }, { headless, onLog, logFile });
       this._coldBoot = false;
+      const eligible=()=>store.profiles.currentId()===startupProfile && activeAvdName()===startupAvd &&
+        !store.profileSwitching && !store.backupLocked && this.port===port &&
+        (!this.proc||this.proc===attemptProc);
+      const retryClient=new AdbClient({adbPath:this.provisioner.paths().adbExe,serial:'emulator-'+port});
+      const retire=async()=>{
+        if(!eligible())throw Error('Android Profile changed during recovery');
+        this.snapshotWorthSaving=false;
+        this.invalidateSnapshot();
+        await retireBootAttempt({
+          eligible,ownsProcess:()=>this.proc===attemptProc && this.running(),
+          consoleAlive:()=>this._consoleAlive(),
+          deviceState:()=>retryClient.deviceState(),
+          readAvd:async()=>extractAvd((await retryClient.exec(['emu','avd','name'],{timeout:8000})).stdout),
+          expectedAvd:startupAvd,client:retryClient,
+          waitRelease:()=>this.waitForAvdRelease({stillEligible:eligible,onLog,
+            ready:async()=>!this.running()&&!await this._consoleAlive()&&
+              ['offline','no-device'].includes(await retryClient.deviceState())
+          })
+        });
+        this._coldBoot=true;
+      };
 
       // 参数错误 / DLL 缺失会立刻退出
       // eslint-disable-next-line no-await-in-loop
@@ -1258,6 +1283,7 @@ class EmulatorEngine {
         }
         onLog(`${d.title}，自动换一组参数重试…`);
         this._noteGpuFailure(plan);
+        if(i+1<variants.length)await retire();
         continue;
       }
 
@@ -1362,7 +1388,7 @@ class EmulatorEngine {
       // 否则下次启动会无缘无故跳过用户机器本来能用的后端。
       if (d.code !== 'ADB_UNAUTHORIZED') this._noteGpuFailure(plan);
       // eslint-disable-next-line no-await-in-loop
-      await this.killAttempt();
+      await retire();
     }
 
     const d = this.lastDiagnosis || doctor.diagnose(this.recentLog(120));

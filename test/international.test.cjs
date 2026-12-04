@@ -738,3 +738,18 @@ test('AVD lock recovery recognizes snapshot double suffix, preserves records and
     assert.ok(fs.existsSync(lock));
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('failed boot retries wait for lock release and never stop a different or unauthorized AVD',async()=>{
+  const {retireBootAttempt}=require('../src/core/guest-ui-health');
+  let alive=true,owned=true,state='offline',name='apkstart',stops=0,releases=0;
+  const opt={eligible:()=>true,ownsProcess:()=>owned,consoleAlive:async()=>alive,
+    deviceState:async()=>state,readAvd:async()=>name,expectedAvd:'apkstart',
+    client:{exec:async args=>{assert.deepEqual(args,['emu','kill']);stops++;owned=false;alive=false;}},
+    waitRelease:async()=>{assert.equal(alive,false);releases++;}};
+  name='another_avd';await assert.rejects(retireBootAttempt(opt),/ownership/);assert.equal(stops,0);
+  name='apkstart';state='unauthorized';await assert.rejects(retireBootAttempt(opt),/authorization/);assert.equal(stops,0);
+  state='offline';owned=false;await assert.rejects(retireBootAttempt(opt),/ownership/);assert.equal(stops,0);
+  owned=true;await retireBootAttempt(opt);assert.equal(stops,1);assert.equal(releases,1);
+  await retireBootAttempt(opt);assert.equal(stops,1);assert.equal(releases,2);
+  await assert.rejects(retireBootAttempt({...opt,eligible:()=>false}),/Profile changed/);
+});
