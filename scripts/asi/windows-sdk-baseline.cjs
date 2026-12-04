@@ -1,25 +1,53 @@
 'use strict';
 // Independent control: official SDK only; no ApkStart runtime code.
-const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),net=require('node:net');
 const {spawn,execFile,execFileSync}=require('node:child_process');
 const {promisify}=require('node:util');
 const {setTimeout:delay}=require('node:timers/promises');
-const run=promisify(execFile),gpu=process.env.ASI_BASELINE_GPU;
+const run=promisify(execFile),gpu=process.env.ASI_BASELINE_GPU,tag=process.env.ASI_BASELINE_IMAGE;
 const pkg='org.fossify.math',name='asi_stock_baseline',serial='emulator-5560';
 async function main(){
   assert(process.platform==='win32'&&process.env.GITHUB_ACTIONS==='true'&&process.env.TEST_RUNNER_ENVIRONMENT==='github-hosted','Disposable Windows CI only');
   assert(['software','swiftshader'].includes(gpu));
+  assert(['google_apis_playstore','google_apis'].includes(tag));
   const temp=fs.realpathSync(process.env.RUNNER_TEMP),root=fs.mkdtempSync(path.join(temp,'asi-stock-'));
   const out=path.join(temp,'windows-sdk-baseline');fs.mkdirSync(out,{recursive:true});
+  // Scope the same key directory to both SDK processes. Never change the
+  // runner account's existing Android credentials or disable ADB authentication.
+  // The private key stays outside uploaded evidence and lives only in this job.
+  const userHome=path.join(root,'.android'),key=path.join(userHome,'adbkey');
+  process.env.HOME=root;
+  process.env.USERPROFILE=root;
+  process.env.ANDROID_SDK_HOME=root;
+  process.env.ANDROID_USER_HOME=userHome;
+  process.env.ANDROID_EMULATOR_HOME=userHome;
   process.env.ANDROID_AVD_HOME=path.join(root,'avd');
-  process.env.ANDROID_EMULATOR_HOME=path.join(root,'emulator-home');
   process.env.ANDROID_ADB_SERVER_PORT='5045';
-  fs.mkdirSync(process.env.ANDROID_AVD_HOME);fs.mkdirSync(process.env.ANDROID_EMULATOR_HOME);
+  process.env.ADB_VENDOR_KEYS=key;
+  fs.mkdirSync(process.env.ANDROID_AVD_HOME);fs.mkdirSync(userHome);
   const sdk=process.env.ANDROID_HOME,emulator=path.join(sdk,'emulator','emulator.exe'),adb=path.join(sdk,'platform-tools','adb.exe');
-  const image='system-images;android-34;google_apis_playstore;x86_64';
+  const image='system-images;android-34;'+tag+';x86_64';
   const report={scope:'Stock SDK only, not release validation',revision:process.env.GITHUB_SHA,gpu,image,phases:[],complete:false};
   const save=()=>fs.writeFileSync(path.join(out,'result.json'),JSON.stringify(report,null,2)+'\n');
-  const cmd=async(args,timeout=15000)=>(await run(adb,['-s',serial,...args],{timeout,windowsHide:true,maxBuffer:8*1024*1024})).stdout.trim();
+  const hostCmd=async(args,timeout=15000)=>(await run(adb,['-P','5045',...args],{timeout,windowsHide:true,maxBuffer:8*1024*1024})).stdout.trim();
+  const cmd=(args,timeout=15000)=>hostCmd(['-s',serial,...args],timeout);
+  let previousState='',serverStarted=false;
+  const transport=async()=>{
+    try{
+      const list=await hostCmd(['devices']);
+      return list.split(/\r?\n/).map(line=>line.trim().split(/\s+/))
+        .find(parts=>parts[0]===serial)?.[1]||'no-device';
+    }catch(_){return 'adb-server-unavailable';}
+  };
+  const observeState=async()=>{
+    const state=await transport();
+    if(state!==previousState){
+      previousState=state;
+      (report.transportHistory||(report.transportHistory=[])).push({at:new Date().toISOString(),state});
+      save();console.log('Stock AVD transport: '+state);
+    }
+    return state;
+  };
   let guest;
   const alive=()=>guest&&guest.exitCode===null&&guest.signalCode===null;
   async function phase(label,fn){
@@ -57,9 +85,25 @@ async function main(){
   try{
     await phase('Record SDK and acceleration',async()=>{
       const version=await run(emulator,['-version'],{timeout:30000}),accel=await run(emulator,['-accel-check'],{timeout:30000});
-      const source=fs.readFileSync(path.join(sdk,'system-images','android-34','google_apis_playstore','x86_64','source.properties'),'utf8');
+      const source=fs.readFileSync(path.join(sdk,'system-images','android-34',tag,'x86_64','source.properties'),'utf8');
       assert.match(accel.stdout+'\n'+accel.stderr,/installed and usable|is working/i);
       return {version:(version.stdout+version.stderr).trim(),acceleration:accel.stdout.trim(),imageProperties:source};
+    });
+    await phase('Prepare shared authenticated ADB identity before emulator start',async()=>{
+      // Do not take over an existing server. Hosted test runner is disposable;
+      // the binding is only a preflight check, then adb owns the private port.
+      await new Promise((resolve,reject)=>{
+        const socket=net.createServer();
+        socket.once('error',reject);
+        socket.listen(5045,'127.0.0.1',()=>socket.close(error=>error?reject(error):resolve()));
+      });
+      await hostCmd(['keygen',key],30000);
+      assert(fs.statSync(key).size>0&&fs.statSync(key+'.pub').size>0,'ADB key generation incomplete');
+      await hostCmd(['start-server'],30000);
+      serverStarted=true;
+      const devices=await hostCmd(['devices']);
+      assert.equal(devices.split(/\r?\n/).slice(1).filter(line=>line.trim()).length,0,'Unexpected device on isolated ADB server');
+      return {freshKeyPair:true,serverStartedBeforeEmulator:true,authenticationEnabled:true,port:5045};
     });
     await phase('Create stock AVD with avdmanager',async()=>{
       execFileSync('cmd.exe',['/d','/c','avdmanager.bat','create','avd','-n',name,'-k',image,'-d','pixel_2'],
@@ -76,18 +120,26 @@ async function main(){
         '-skin','540x960','-no-snapshot','-no-boot-anim','-noaudio','-no-metrics'],{stdio:['ignore',fd,fd],windowsHide:true});}
       finally{fs.closeSync(fd);}
       guest.on('error',e=>console.error('Emulator spawn error',e.message));guest.unref();
-      const end=Date.now()+12*60000;let previous='',ready=false;
+      const end=Date.now()+12*60000;let previous='',ready=false,lastError='';
+      let authorized=false;
       while(Date.now()<end&&alive()){
-        try{await checkAvd();
-          const props=await cmd(['shell','getprop sys.boot_completed; pm path android; am get-started-user-state 0; cat /proc/sys/kernel/random/boot_id']);
-          const id=props.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/im)?.[0];
-          if(/^1\r?$/m.test(props)&&/^package:\/.+/m.test(props)&&/RUNNING_UNLOCKED/.test(props)&&id){
-            if(id===previous){ready=true;break;}previous=id;
-          }else previous='';
-        }catch(_){previous='';}
+        const state=await observeState();
+        if(state==='device'){
+          authorized=true;
+          try{await checkAvd();
+            const props=await cmd(['shell','getprop sys.boot_completed; pm path android; am get-started-user-state 0; cat /proc/sys/kernel/random/boot_id']);
+            const id=props.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/im)?.[0];
+            if(/^1\r?$/m.test(props)&&/^package:\/.+/m.test(props)&&/RUNNING_UNLOCKED/.test(props)&&id){
+              if(id===previous){ready=true;break;}previous=id;
+            }else previous='';
+          }catch(error){previous='';lastError=String(error.message).slice(0,300);}
+        }else previous='';
         await delay(5000);
       }
-      assert(ready,'Stock Android did not complete boot and unlock');
+      report.bootEvidence={authorized,bootAndUnlocked:ready,lastTransport:previousState,lastError};
+      save();
+      assert(authorized,'Stock AVD did not establish authenticated ADB transport; last state: '+previousState);
+      assert(ready,'Stock Android did not complete boot and unlock; last state: '+previousState+'; '+lastError);
       const ui=await stableWindow(null,300000);await capture('boot-ready');return ui;
     });
     await phase('Install pinned Calculator APK',async()=>{
@@ -113,6 +165,10 @@ async function main(){
     });
     report.complete=true;
   }catch(e){report.error=String(e.message).slice(0,1000);if(alive())await capture('failure');throw e;}
-  finally{save();try{await checkAvd();await cmd(['emu','kill']);}catch(_){}}
+  finally{
+    save();
+    if(serverStarted){try{await checkAvd();await cmd(['emu','kill']);}catch(_){} }
+    // Do not upload or print adbkey/adbkey.pub. The runner destroys the job-local identity.
+  }
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1;});
