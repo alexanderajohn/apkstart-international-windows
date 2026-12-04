@@ -92,7 +92,7 @@ async function main(){
     });
     await phase('Install pinned Calculator APK',async()=>{
       await checkAvd();assert.match(await cmd(['install',path.join(temp,'baseline-calculator.apk')],120000),/^Success\r?$/m);
-      const result=await cmd(['shell','pm','path',pkg]);assert.match(result,/^package:\/.+base\.apk$/m);return result;
+      const result=await cmd(['shell','pm','path',pkg]);assert.match(result,/^package:\/.+base\.apk\r?$/m);return result;
     });
     let activity;
     await phase('Launch and verify foreground focus',async()=>{

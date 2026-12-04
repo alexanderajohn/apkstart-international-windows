@@ -22,7 +22,6 @@ jobs:
         gpu: [software, swiftshader]
     env:
       ASI_BASELINE_GPU: ${{ matrix.gpu }}
-      TEST_RUNNER_ENVIRONMENT: ${{ runner.environment }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,6 +46,8 @@ jobs:
           java -jar "$env:ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" verify --verbose --print-certs $fixture
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
       - name: Boot stock AVD, install, focus, relaunch and uninstall
+        env:
+          TEST_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: node scripts/asi/windows-sdk-baseline.cjs
       - uses: actions/upload-artifact@v4
         if: always()
