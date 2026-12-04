@@ -1,0 +1,93 @@
+name: Upstream source runtime parity
+on:
+  workflow_dispatch:
+  push:
+    branches: [qa/upstream-parity]
+    paths:
+      - '.github/workflows/upstream-parity.yml'
+      - 'scripts/asi/upstream-parity.cjs'
+      - 'docs/qa/UPSTREAM-PARITY.md'
+permissions:
+  contents: read
+concurrency:
+  group: upstream-parity-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  comparison:
+    name: Source runtime (${{ matrix.label }})
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: upstream-import
+            repository: RoutineMiku/apkstart
+            revision: c5ee14be9ce75e05761a537c4286688fcdb7a7de
+            international: 'no'
+          - label: upstream-latest-reviewed
+            repository: RoutineMiku/apkstart
+            revision: 16790ddc426b9f94111a2a8f84f24671bdc70481
+            international: 'no'
+          - label: international-rc2
+            repository: alexanderajohn/apkstart-international-windows
+            revision: 13ef781f7d5dd7782ee9a97776afb422a882e397
+            international: 'yes'
+    env:
+      ASI_PARITY_LABEL: ${{ matrix.label }}
+      ASI_PARITY_REVISION: ${{ matrix.revision }}
+      ASI_PARITY_INTERNATIONAL: ${{ matrix.international }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.revision }}
+          path: comparison-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check exact source and comparison harness
+        shell: pwsh
+        run: |
+          node --check scripts/asi/upstream-parity.cjs
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          node scripts/asi/upstream-parity.cjs --self-test
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          $revision=(git -C comparison-source rev-parse HEAD).Trim()
+          if ($revision -cne $env:ASI_PARITY_REVISION) {throw 'Unexpected source revision'}
+      - name: Install source dependencies without lifecycle scripts
+        working-directory: comparison-source
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci --ignore-scripts
+      - name: Prepare identical official SDK and signed APK fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber | ConvertTo-Json -Compress
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors | ConvertTo-Json -Compress
+          Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion | ConvertTo-Json -Compress
+          $sdk=Get-ChildItem "$env:ANDROID_HOME/cmdline-tools" -Recurse -Filter sdkmanager.bat | Select-Object -First 1
+          if (!$sdk) {throw 'Android SDK command-line tools missing'}
+          & $sdk.FullName "--sdk_root=$env:ANDROID_HOME" --install 'platform-tools' 'emulator' 'build-tools;35.0.0' 'system-images;android-34;google_apis_playstore;x86_64'
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          $fixture=Join-Path $env:RUNNER_TEMP 'parity-calculator.apk'
+          Invoke-WebRequest -Uri 'https://github.com/FossifyOrg/Calculator/releases/download/1.4.0/calculator-10-foss-release.apk' -OutFile $fixture
+          if ((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne '7c5443c22d6d62c67dfe80df33ea9161ff0fa440f92590bcb45d7008b57613ed') {throw 'Unexpected fixture digest'}
+          java -jar "$env:ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" verify --verbose --print-certs $fixture
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - name: Exercise each version's actual Runtime and Installer
+        env:
+          TEST_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: node scripts/asi/upstream-parity.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity-${{ matrix.label }}
+          path: ${{ runner.temp }}/upstream-parity/
+          if-no-files-found: warn
+          retention-days: 14
