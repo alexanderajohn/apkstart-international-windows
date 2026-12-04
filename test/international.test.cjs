@@ -595,7 +595,14 @@ test('native display is the migrated RC default and experimental embed requires 
   assert.match(s,/if\(saved\.display\?\.windowDisplayRevision !== 1\)s\.display\.windowEmbed=false/);
   assert.match(s,/typeof patch\?\.display\?\.windowEmbed==='boolean'/);
   const agent=fs.readFileSync(path.join(root,'src/core/win/agent.ps1'),'utf8');
-  assert.match(agent,/if\(GetAncestor\(_emu, 2\) != _emu\)SetParent\(_emu, IntPtr\.Zero\)/);
+  // Check the guarded operation in Detach, not the old single-line syntax.
+  // A native Qt window must not be reparented or have its region reset.
+  const detach=agent.slice(agent.indexOf('    static void Detach()'),agent.indexOf('    static void ParkEmulator()'));
+  assert.match(detach,/if\(!IsOurs\(pid\)\)return;/);
+  assert.match(detach,/if\s*\(GetAncestor\(_emu,\s*2\)\s*!=\s*_emu\)\s*\{\s*SetParent\(_emu,\s*IntPtr\.Zero\);\s*SetWindowRgn\(_emu,\s*IntPtr\.Zero,\s*false\);\s*\}/);
+  assert.equal((detach.match(/\bSetParent\(/g)||[]).length,1);
+  assert.equal((detach.match(/\bSetWindowRgn\(/g)||[]).length,1);
+  assert.match(detach,/EnsureNativeFrame\(_emu\);/);
   const helper=fs.readFileSync(path.join(root,'scripts/asi/owned-desktop-check.cjs'),'utf8');
   const health=fs.readFileSync(path.join(root,'src/core/guest-ui-health.js'),'utf8');
   assert.match(health,/mCurrentFocus=/);
