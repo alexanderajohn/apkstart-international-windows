@@ -17,7 +17,7 @@ const store = require('./store');
 const { Provisioner } = require('./provision');
 const { AdbClient } = require('./adb');
 const { readOwner, verifyOwner } = require('./runtime-owner');
-const { recoverAvdLocks } = require('./avd-locks');
+const { recoverAvdLocks, waitForAvdLocks } = require('./avd-locks');
 const doctor = require('./doctor');
 const drivers = require('./drivers');
 const userdata = require('./userdata');
@@ -153,6 +153,20 @@ class EmulatorEngine {
 
   assertAvdUnlocked(avdDir) {
     recoverAvdLocks(avdDir,{onRecovered:name=>this.log('Quarantined verified stale AVD lock: '+name)});
+  }
+
+  async waitForAvdRelease({stillEligible,ready,onLog=()=>{}}){
+    const dir=path.join(this.provisioner.paths().avdHome,activeAvdName()+'.avd');
+    const current=()=>stillEligible()&&dir===path.join(this.provisioner.paths().avdHome,activeAvdName()+'.avd');
+    const logFile=path.join(store.DATA_DIR,'logs','emulator.log');
+    const record=line=>{this.log(line);this._logWrite(logFile,line+'\n');};
+    onLog('Waiting for Android shutdown and AVD lock release…');
+    const moved=await waitForAvdLocks(dir,{stillEligible:current,ready,
+      onBlocked:(reason,name)=>record('AVD lock wait: '+reason+(name?' ('+name+')':'')),
+      onRecovered:name=>record('Quarantined verified stale AVD lock: '+name)
+    });
+    record('AVD shutdown verified; stale PID locks quarantined: '+moved.length);
+    return moved;
   }
 
   /**
@@ -1196,12 +1210,19 @@ class EmulatorEngine {
       onLog(`启动运行时（第 ${i + 1}/${variants.length} 次：${plan.label}）…`);
 
       // eslint-disable-next-line no-await-in-loop
-      const avd = this.ensureAvd({
-        ...plan,
-        // _forceWipe 也要参与「删旧快照」：重置数据后旧快照必然加载失败
-        // （实测报 Failed to load snapshot 后退回冷启动），必须先清掉再重建。
-        wipe: plan.wipe || !!this.wipePending || !!this._forceWipe,
-      });
+      let avd;
+      try {
+        avd = this.ensureAvd({
+          ...plan,
+          wipe: plan.wipe || !!this.wipePending || !!this._forceWipe,
+        });
+      } catch(error) {
+        if(error.code==='ASI_AVD_LOCK_BLOCKED'){
+          const diagnostic='AVD startup blocked: '+error.lockReason+(error.lockName?' ('+error.lockName+')':'');
+          this.log(diagnostic);this._logWrite(logFile,diagnostic+'\n');
+        }
+        throw error;
+      }
       // 埋点：上层（main）用它在拉起模拟器**之前**打开黑窗压制。
       // 控制台窗口在 spawn 之后几十毫秒就冒出来，事后再补一次扫描必然闪一下，
       // 所以这里必须先把它打开、再拉起进程。

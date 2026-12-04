@@ -382,9 +382,25 @@ console.log(id);
         Save-DesktopPhase 'Approved package, SHA-256 and Profile in native Windows dialog'
         $log = Join-Path $env:APPDATA 'apkstart-international/logs/app.log'
         $deadline = [datetime]::UtcNow.AddMinutes($(if ($FreshRuntime) { 65 } else { 18 }))
+        $firstBootAnrCaptured = $false
         do {
             Start-Sleep -Seconds 3
             if (Test-Path -LiteralPath $log) {
+                # Preserve evidence while the failing guest still exists. A
+                # successful shutdown followed by a lock failure otherwise loses ANR details.
+                if ($FreshRuntime -and $Fixture -eq 'calculator' -and !$firstBootAnrCaptured -and
+                    (Select-String -LiteralPath $log -SimpleMatch 'Android System UI' -Quiet) -and
+                    (Select-String -LiteralPath $log -Pattern 'ANR observed|not responding; waiting for recovery' -Quiet)) {
+                    $firstBootAnrCaptured = $true
+                    try {
+                        $env:ANDROID_ADB_SERVER_PORT='5044'
+                        $diagnosticAdb=Join-Path $env:ASI_DESKTOP_RUNTIME_DIR 'platform-tools/adb.exe'
+                        if(Test-Path -LiteralPath $diagnosticAdb -PathType Leaf){
+                            node scripts/asi/owned-desktop-check.cjs diagnostic $diagnosticAdb $profileId $pkg (Join-Path $env:RUNNER_TEMP 'desktop-calculator-guest-firstboot.png')
+                            if($LASTEXITCODE -ne 0){Write-Warning 'First boot ANR evidence unavailable'}
+                        }
+                    }catch{Write-Warning ('First boot ANR diagnostic: '+$_.Exception.Message)}
+                }
                 $failure = Select-String -LiteralPath $log -SimpleMatch 'APK installation failed:' | Select-Object -Last 1
                 if ($failure) {throw $failure.Line}
             }

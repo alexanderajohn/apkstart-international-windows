@@ -700,3 +700,41 @@ test('fresh guest shutdown is requested once, never on changed ownership, never 
   clock=0;assert.equal(await requestFreshGuestStop(client,{...opts,isStopped:async()=>false}),false);
   assert.equal(requests,2);
 });
+
+test('AVD lock recovery recognizes snapshot double suffix, preserves records and waits for QEMU exit',async()=>{
+  const os=require('node:os');
+  const {recoverAvdLocks,waitForAvdLocks}=require('../src/core/avd-locks');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'asi-avd-shutdown-'));
+  try{
+    const lock=path.join(dir,'snapshot.lock.lock');
+    const marker=path.join(dir,'multiinstance.lock');
+    const disk=path.join(dir,'userdata-qemu.img');
+    fs.mkdirSync(lock);
+    const record=Buffer.from('12345\0identity-bytes','latin1');
+    fs.writeFileSync(path.join(lock,'pid'),record);
+    fs.writeFileSync(marker,'');fs.writeFileSync(disk,'keep');
+    let clock=0,ready=true,eligible=true;
+    const reasons=[];
+    const opts={platform:'win32',isGone:()=>true,isIdle:()=>clock>=4000,
+      ready:async()=>ready,stillEligible:()=>eligible,now:()=>clock,pause:async ms=>{clock+=ms;},
+      timeoutMs:10000,onBlocked:(reason)=>reasons.push(reason)};
+    const moved=await waitForAvdLocks(dir,opts);
+    assert.equal(clock,4000);assert.equal(moved.length,1);
+    assert.deepEqual(fs.readFileSync(path.join(dir,moved[0],'pid')),record);
+    assert.deepEqual(reasons,['emulator-process-or-probe-busy']);
+    assert.ok(fs.existsSync(marker));assert.equal(fs.readFileSync(disk,'utf8'),'keep');
+    // A persistent unknown name is a hard failure, not permission to remove it.
+    fs.writeFileSync(path.join(dir,'unrecognized.lock'),'keep');
+    await assert.rejects(waitForAvdLocks(dir,opts),e=>e.lockReason==='unknown-lock-name');
+    assert.ok(fs.existsSync(path.join(dir,'unrecognized.lock')));
+    fs.unlinkSync(path.join(dir,'unrecognized.lock'));
+    ready=false;clock=0;
+    await assert.rejects(waitForAvdLocks(dir,{...opts,timeoutMs:2000}),e=>e.lockReason==='adb-or-console-busy');
+    eligible=false;
+    await assert.rejects(waitForAvdLocks(dir,opts),/Profile changed/);
+    // A live or unverifiable PID is never relocated.
+    fs.mkdirSync(lock);fs.writeFileSync(path.join(lock,'pid'),record);
+    assert.throws(()=>recoverAvdLocks(dir,{platform:'win32',isGone:()=>false,isIdle:()=>true}),e=>e.lockReason==='pid-live-or-unverified');
+    assert.ok(fs.existsSync(lock));
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

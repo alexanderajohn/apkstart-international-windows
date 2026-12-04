@@ -16,6 +16,7 @@ function t(value, code) {
   if (Object.prototype.hasOwnProperty.call(dict, source)) return match[1] + dict[source] + match[3];
   // Stable safety errors emitted by the runtime rather than UI catalog keys.
   const safetyErrors = {
+    'Waiting for Android shutdown and AVD lock release…': {en:'Waiting for Android shutdown and AVD lock release…',vi:'Đang chờ Android tắt hoàn toàn và giải phóng khóa AVD…','zh-CN':'正在等待 Android 完全关闭并释放 AVD 锁…'},
     "Android first boot is unhealthy. Retrying one clean boot without deleting data…": {"en":"Android first boot is unhealthy. Retrying one clean boot without deleting data…","vi":"Lần khởi động đầu chưa ổn định. Đang khởi động lạnh lại một lần, không xóa dữ liệu…","zh-CN":"Android 首次启动异常，正在尝试一次冷启动，不删除数据…"},
     "Android did not close cleanly. Close its window and retry; Profile data was not reset.": {"en":"Android did not close cleanly. Close its window and retry; Profile data was not reset.","vi":"Android chưa đóng an toàn. Hãy đóng cửa sổ rồi thử lại; dữ liệu Profile không bị đặt lại.","zh-CN":"Android 未正常关闭。请关闭窗口后重试；配置文件数据未被重置。"},
     "Waiting for a stable Android system interface…": {"en":"Waiting for a stable Android system interface…","vi":"Đang chờ giao diện hệ thống Android ổn định…","zh-CN":"正在等待 Android 系统界面稳定…"},

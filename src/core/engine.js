@@ -926,6 +926,15 @@ class Runtime {
     });
     if(!stopped)throw Error('Android did not close cleanly. Close its window and retry; Profile data was not reset.');
     if(!eligible())throw Error('Android Profile changed during recovery');
+    // emulator.exe may exit before the actual QEMU process has released the
+    // AVD files. Also wait for the original serial to leave the ADB device
+    // state so ensure() cannot accidentally re-adopt a departed guest.
+    await this.emulator.waitForAvdRelease({
+      stillEligible:eligible,onLog,
+      ready:async()=>!this.emulator.running()&&!await this.emulator._consoleAlive()&&
+        ['offline','no-device'].includes(await rt.client.deviceState())
+    });
+    if(!eligible())throw Error('Android Profile changed during recovery');
     this._profileOwnedRuntime=false;
     this.emulator.forceColdBootOnNextStart();
     const next=await this.ensure({onLog});
