@@ -819,17 +819,36 @@ class EmulatorEngine {
     return this._resetAdbServer(port);
   }
 
+  _adbServerExecutable() {
+    // Match Runtime.adbPath(): the provisioned platform-tools must own the
+    // dedicated daemon. adbVersionPath() only reads a saved preference; it can
+    // be empty on a fresh/portable install or refer to an older SDK.
+    const bundled = this.provisioner.paths().adbExe;
+    if (bundled && fs.existsSync(bundled)) return bundled;
+    const configured = this.provisioner.adbVersionPath();
+    if (configured && fs.existsSync(configured)) return configured;
+    const local = path.join(this.appRoot, 'tools', 'platform-tools', 'adb.exe');
+    return fs.existsSync(local) ? local : '';
+  }
+
   async _resetAdbServer(adbPort) {
-    let adb = 'adb';
-    try { adb = this.provisioner.adbVersionPath() || 'adb'; } catch (_) { /* 用 PATH 里的 */ }
+    const adb = this._adbServerExecutable();
+    if (!adb) {
+      this.log('Android debugging executable is missing from the runtime.');
+      return false;
+    }
     const env = { ...process.env, ANDROID_ADB_SERVER_PORT: String(adbPort) };
     const run = (args, timeout) => new Promise((resolve) => {
       try {
-        execFile(adb, args, { timeout, windowsHide: true, env }, () => resolve());
-      } catch (_) { resolve(); }
+        execFile(adb, args, { timeout, windowsHide: true, env }, (err) => resolve(!err));
+      } catch (_) { resolve(false); }
     });
+    // A missing previous daemon is harmless; failure to start the new one is not.
     await run(['kill-server'], 6000);
-    await run(['start-server'], 12000);
+    if (!await run(['start-server'], 12000)) {
+      this.log('Android debugging server failed to start on port ' + adbPort);
+      return false;
+    }
     // adb start-server 在部分机器上同步返回得很快，但端口还没真正 listen，
     // 这里等到能连上为止（最多 ~3 秒，正常几十毫秒）。
     const net = require('net');
@@ -1122,12 +1141,24 @@ class EmulatorEngine {
     // 冷启动前白等 3~5 秒，正好是用户点开应用后盯着加载框的那段时间。
     // 上一次运行留下的 adb server 可能还挂着旧设备记录（会把新模拟器挤成 offline），
     // 所以清 server 仍然要做，只是不必单独等它。
-    const [accelInfo, verInfo, startPort] = await Promise.all([
+    const [accelInfo, verInfo, startPort, adbReady] = await Promise.all([
       this.provisioner.emulatorAccel(),
       this.provisioner.emulatorVersion(),
       doctor.freePortPair(5554),
       this._resetAdbServer(adbPort),
     ]);
+    // Never spawn an emulator against a daemon that has not started: it can
+    // miss device registration and remain offline until the guest is restarted.
+    if (!adbReady) {
+      const error = 'Android debugging server could not start. Check Runtime Manager, platform-tools and the dedicated ADB port; no Profile data was changed.';
+      const diagnosis = { code: 'ADB_SERVER_UNAVAILABLE', title: 'Android debugging server unavailable', hint: error };
+      this.lastDiagnosis = diagnosis;
+      this.attempts = [];
+      this.log(error);
+      onLog(error);
+      this._persistFailure({ why: 'adb-server-unavailable' });
+      return { ok: false, error, diagnosis, attempts: [] };
+    }
     const emuVersion = verInfo.version || '';
     this._emuVersion = emuVersion;
 
