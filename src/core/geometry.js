@@ -26,4 +26,19 @@ function physicalRect(rect, scaleFactor) {
   };
 }
 
-module.exports = { physicalRect };
+// Center the largest aspect-preserving rectangle inside a DIP work area.
+// The caller converts it to physical pixels once, at the native boundary.
+function fitRect(area, ratio) {
+  if (!area || ![area.x, area.y, area.w, area.h, ratio].every(Number.isFinite) ||
+      area.w < 1 || area.h < 1 || ratio <= 0) return null;
+  const h = Math.min(Math.floor(area.h), Math.floor(area.w / ratio));
+  const w = Math.min(Math.floor(area.w), Math.floor(h * ratio));
+  if (w < 1 || h < 1) return null;
+  return {
+    x: Math.round(area.x + (area.w - w) / 2),
+    y: Math.round(area.y + (area.h - h) / 2),
+    w, h,
+  };
+}
+
+module.exports = { physicalRect, fitRect };

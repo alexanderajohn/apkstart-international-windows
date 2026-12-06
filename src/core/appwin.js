@@ -11,7 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const { hookOptions } = require('./pointer');
 const store = require('./store');
-const { physicalRect } = require('./geometry');
+const { physicalRect, fitRect } = require('./geometry');
 
 const TITLEBAR_H = 38;
 /**
@@ -556,23 +556,19 @@ class AppWindow {
           return true;
         }
         const probe = await this.agent.probe().catch(() => null);
-        if (!current() || !probe || probe.w <= 0 || probe.h <= 0) return false;
+        if (!current() || !probe ||
+            ![probe.x, probe.y, probe.w, probe.h].every(Number.isFinite) ||
+            probe.w <= 0 || probe.h <= 0) return false;
         const previous = { x: probe.x, y: probe.y, w: probe.w, h: probe.h };
-        // Respect the native Android panel aspect ratio. A full-width request
-        // on a portrait Qt window is rejected or clamped by the emulator.
-        const ratio = previous.w / previous.h;
-        const h = Math.min(area.h, Math.floor(area.w / ratio));
-        const w = Math.min(area.w, Math.floor(h * ratio));
-        const requested = this._physical({
-          x: Math.round(area.x + (area.w - w) / 2),
-          y: Math.round(area.y + (area.h - h) / 2), w, h,
-        }, area.sf);
-        const result = await this.agent.layout(requested).catch(() => null);
+        // Fit in DIP, then convert exactly once at the native API boundary.
+        const requested = fitRect(area, previous.w / previous.h);
+        if (!requested) return false;
+        const result = await this.agent.layout(this._physical(requested, area.sf)).catch(() => null);
         if (!current() || !result?.ok) return false;
         const actual = await this.agent.probe().catch(() => null);
         if (!current()) return false;
         // Verify that the visible surface actually grew before claiming success.
-        if (!actual || actual.w <= 0 || actual.h <= 0 ||
+        if (!actual || ![actual.w, actual.h].every(Number.isFinite) || actual.w <= 0 || actual.h <= 0 ||
             actual.w * actual.h <= previous.w * previous.h) {
           await this.agent.layout(previous).catch(() => {});
           return false;

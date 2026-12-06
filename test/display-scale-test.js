@@ -19,7 +19,7 @@ const fs = require('fs');
 const path = require('path');
 // 只 require 零依赖的纯换算模块——CI 用 ELECTRON_SKIP_BINARY_DOWNLOAD=1，
 // 直接 require appwin.js 会因 electron 二进制缺失而抛错（这正是本测试最初的坑）。
-const { physicalRect } = require('../src/core/geometry');
+const { physicalRect, fitRect } = require('../src/core/geometry');
 
 let passed = 0;
 let failed = 0;
@@ -59,6 +59,33 @@ function test(name, fn) {
     assert.equal(phys.h, Math.round(693 * 1.5)); // ≈ 1040，留给任务栏
   });
 
+  test('Portrait fullscreen preserves aspect ratio at 100%, 125%, 150% and 175% DPI', () => {
+    const area = { x: 0, y: 0, w: 1280, h: 720 };
+    const dip = fitRect(area, 9 / 16);
+    assert.deepEqual(dip, { x: 438, y: 0, w: 405, h: 720 });
+    for (const sf of [1, 1.25, 1.5, 1.75]) {
+      const rect = physicalRect(dip, sf);
+      assert.equal(rect.w, Math.round(405 * sf));
+      assert.equal(rect.h, Math.round(720 * sf));
+      assert.equal(rect.x, Math.round(438 * sf));
+      assert.ok(Math.abs(rect.w / rect.h - 9 / 16) < 0.002);
+    }
+  });
+
+  test('Landscape fullscreen fits within the work area and keeps its center', () => {
+    const area = { x: -1600, y: 40, w: 1600, h: 1000 };
+    const dip = fitRect(area, 16 / 9);
+    assert.deepEqual(dip, { x: -1600, y: 90, w: 1600, h: 900 });
+    assert.deepEqual(physicalRect(dip, 1.25), { x: -2000, y: 113, w: 2000, h: 1125 });
+  });
+
+  test('Invalid fullscreen geometry fails closed', () => {
+    for (const ratio of [0, -1, NaN, Infinity]) {
+      assert.equal(fitRect({ x: 0, y: 0, w: 800, h: 600 }, ratio), null);
+    }
+    assert.equal(fitRect({ x: 0, y: 0, w: 0, h: 600 }, 1), null);
+  });
+
   console.log('\n[源码级 · 独立窗口模式所有 layout 都接入换算]');
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'core', 'appwin.js'), 'utf8');
 
@@ -87,6 +114,8 @@ function test(name, fn) {
     const body = src.slice(start, src.indexOf('openDetachedLayoutOnly(area) {'));
     assert(/agent\.layout\(this\._physical\(/.test(body),
       '独立模式全屏也要换算');
+    assert(/fitRect\(area, previous\.w \/ previous\.h\)/.test(body),
+      'Fullscreen must use the tested aspect-preserving geometry');
     // 还原路径用的是 probe 返回的物理像素，绝不能再乘一次
     assert(/agent\.layout\(this\._preFullscreenRect\)/.test(body),
       '从 probe 拿到的物理矩形还原时不能重复换算');
