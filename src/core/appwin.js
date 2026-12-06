@@ -535,29 +535,55 @@ class AppWindow {
     // 窗口没有任何视觉效果（这正是「右上角按钮点了没反应」的原因）。这里改成把
     // 模拟器窗口铺满工作区 / 还原到之前的尺寸。
     if (this.detachedMode) {
-      const area = this._area();
-      if (this._detachedFullscreen) {
-        // 还原：回到全屏前记住的尺寸（如果有的话），否则用默认按比例居中
-        this._detachedFullscreen = false;
-        if (this._preFullscreenRect) {
-          await this.agent.layout(this._preFullscreenRect).catch(() => {});
+      // Qt owns its window constraints. Do not commit fullscreen state or
+      // discard restore bounds until the native operation has succeeded.
+      if (this._nativeLayoutBusy) return false;
+      const handle = this._nativeHandle;
+      const win = this.win;
+      const current = () => this.win === win && this.isOpen &&
+        this.detachedMode && this._nativeHandle === handle;
+      this._nativeLayoutBusy = true;
+      try {
+        const area = this._area();
+        if (this._detachedFullscreen) {
+          const result = this._preFullscreenRect
+            ? await this.agent.layout(this._preFullscreenRect).catch(() => null)
+            : await this.openDetachedLayoutOnly(area);
+          if (!current() || !result?.ok) return false;
+          this._detachedFullscreen = false;
           this._preFullscreenRect = null;
-        } else {
-          await this.openDetachedLayoutOnly(area);
+          this.setState({ maximized: false });
+          return true;
         }
-      } else {
-        // 全屏前记住当前窗口位置和大小，还原时用
-        try {
-          const probe = await this.agent.probe().catch(() => null);
-          if (probe && probe.w > 0 && probe.h > 0) {
-            this._preFullscreenRect = { x: probe.x, y: probe.y, w: probe.w, h: probe.h };
-          }
-        } catch (_) { /* 拿不到就还原时用默认 */ }
+        const probe = await this.agent.probe().catch(() => null);
+        if (!current() || !probe || probe.w <= 0 || probe.h <= 0) return false;
+        const previous = { x: probe.x, y: probe.y, w: probe.w, h: probe.h };
+        // Respect the native Android panel aspect ratio. A full-width request
+        // on a portrait Qt window is rejected or clamped by the emulator.
+        const ratio = previous.w / previous.h;
+        const h = Math.min(area.h, Math.floor(area.w / ratio));
+        const w = Math.min(area.w, Math.floor(h * ratio));
+        const requested = this._physical({
+          x: Math.round(area.x + (area.w - w) / 2),
+          y: Math.round(area.y + (area.h - h) / 2), w, h,
+        }, area.sf);
+        const result = await this.agent.layout(requested).catch(() => null);
+        if (!current() || !result?.ok) return false;
+        const actual = await this.agent.probe().catch(() => null);
+        if (!current()) return false;
+        // Verify that the visible surface actually grew before claiming success.
+        if (!actual || actual.w <= 0 || actual.h <= 0 ||
+            actual.w * actual.h <= previous.w * previous.h) {
+          await this.agent.layout(previous).catch(() => {});
+          return false;
+        }
+        this._preFullscreenRect = previous;
         this._detachedFullscreen = true;
-        await this.agent.layout(this._physical({ x: area.x, y: area.y, w: area.w, h: area.h }, area.sf))
-          .catch(() => {});
+        this.setState({ maximized: true });
+        return true;
+      } finally {
+        this._nativeLayoutBusy = false;
       }
-      return;
     }
     if (this.win.isMaximized()) this.win.unmaximize();
     else this.win.maximize();
@@ -575,7 +601,7 @@ class AppWindow {
     let w = maxW;
     let h = Math.round(w / ratio);
     if (h > maxH) { h = maxH; w = Math.round(h * ratio); }
-    await this.agent.layout(this._physical({
+    return this.agent.layout(this._physical({
       x: Math.round(area.x + (area.w - w) / 2),
       y: Math.round(area.y + 60),
       w, h,
