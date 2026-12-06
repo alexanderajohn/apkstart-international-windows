@@ -412,6 +412,59 @@ function assert(cond, msg) { if (!cond) throw new Error(msg || '断言失败'); 
     }
   });
 
+  await test('core ADB startup prefers the provisioned executable over a configured SDK', async () => {
+    const { EmulatorEngine } = require('../src/core/emulator');
+    const root = path.join(TMP, 'adb-daemon-regression');
+    const bundled = path.join(root, 'bundled-adb.exe');
+    const configured = path.join(root, 'configured-adb.exe');
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(bundled, 'fixture');
+    fs.writeFileSync(configured, 'fixture');
+    const emu = new EmulatorEngine(root);
+    emu.provisioner = {
+      paths: () => ({ adbExe: bundled }),
+      adbVersionPath: () => configured,
+    };
+    assert(emu._adbServerExecutable() === bundled, 'Provisioned ADB must take precedence');
+    fs.unlinkSync(bundled);
+    assert(emu._adbServerExecutable() === configured, 'Explicit SDK fallback must remain available');
+    fs.unlinkSync(configured);
+    assert(emu._adbServerExecutable() === '', 'Do not silently select ADB from PATH');
+    assert(await emu._resetAdbServer(5044) === false, 'Missing ADB must fail without spawning');
+  });
+
+  await test('core refuses to spawn Android when dedicated ADB is unavailable', async () => {
+    const { EmulatorEngine } = require('../src/core/emulator');
+    const doctor = require('../src/core/doctor');
+    const emu = new EmulatorEngine(TMP);
+    const original = { freeDiskMB: doctor.freeDiskMB, freePortPair: doctor.freePortPair, freeAdbPort: doctor.freeAdbPort };
+    const originalPort = process.env.ANDROID_ADB_SERVER_PORT;
+    let resets = 0, spawns = 0;
+    emu.locate = () => ({ emulatorExe: path.join(TMP, 'emulator.exe'), root: TMP });
+    emu.imageChoice = () => ({ compat: true, api: '34', tag: 'google_apis_playstore' });
+    emu.provisioner = {
+      playImageInfo: () => ({ ok: true }),
+      paths: () => ({ avdHome: TMP }),
+      emulatorAccel: async () => ({ ok: true }),
+      emulatorVersion: async () => ({ version: '37.3.10' }),
+    };
+    emu._resetAdbServer = async () => { resets++; return false; };
+    emu.spawnOnce = () => { spawns++; throw Error('Unexpected spawn'); };
+    emu._persistFailure = () => {};
+    try {
+      doctor.freeDiskMB = () => 10000;
+      doctor.freePortPair = async () => 5554;
+      doctor.freeAdbPort = async () => 5044;
+      const result = await emu.start();
+      assert(result.ok === false && result.diagnosis?.code === 'ADB_SERVER_UNAVAILABLE', 'Expected actionable ADB startup failure');
+      assert(resets === 1 && spawns === 0, 'Emulator must not start without its ADB daemon');
+    } finally {
+      Object.assign(doctor, original);
+      if (originalPort === undefined) delete process.env.ANDROID_ADB_SERVER_PORT;
+      else process.env.ANDROID_ADB_SERVER_PORT = originalPort;
+    }
+  });
+
   console.log(results.join('\n'));
   console.log(`\n结果：${passed} 通过，${failed} 失败\n`);
   try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (_) { /* ignore */ }
