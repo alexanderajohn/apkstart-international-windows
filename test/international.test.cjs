@@ -711,6 +711,34 @@ test('software renderer uses compact automatic display with host CPU headroom',(
   assert.ok(emulator.includes('|gpu=${gpu}|accel=${accel}'));
   assert.match(emulator,/if \(snapshotStale \|\| wipe\) this\.invalidateSnapshot\(\)/);
 });
+test('first-boot ANR recovery prioritizes a different compatible renderer without changing resources',()=>{
+  const {chooseProfile,planVariants,prioritizeFreshRecovery}=require('../src/core/doctor');
+  const p=chooseProfile({host:{totalMB:16384,freeMB:12000,cores:4,tmp:root},
+    accel:{ok:true},emulatorVersion:'37.3.10',diskMB:60000,gpuVendor:'virtual'});
+  const variants=planVariants(p);
+  const original=JSON.stringify(variants);
+  const failed=variants[0];
+  assert.equal(failed.gpu,'swiftshader');
+  const retry=prioritizeFreshRecovery(variants,failed);
+  assert.equal(retry[0].gpu,'swangle');
+  for(const key of ['accel','memoryMB','cores','emulatorVersion','dataMB'])assert.equal(retry[0][key],failed[key]);
+  assert.ok(retry.every(v=>v.wipe===false));
+  assert.equal(retry.length,variants.length);
+  assert.equal(JSON.stringify(variants),original);
+  assert.equal(prioritizeFreshRecovery(variants,failed,{pinned:true}),variants);
+  assert.equal(prioritizeFreshRecovery(variants,{...failed,emulatorVersion:'37.3.8'}),variants);
+  assert.equal(prioritizeFreshRecovery(variants,{...failed,cores:99}),variants);
+  assert.equal(prioritizeFreshRecovery(variants,null),variants);
+  const alreadyAlternate=variants.find(v=>v.gpu==='swangle');
+  assert.equal(prioritizeFreshRecovery(variants,alreadyAlternate)[0].gpu,'swiftshader');
+  // The only recovery entry point passes the failed actual plan explicitly;
+  // the ordinary startup path cannot inherit a stale GPU override.
+  const runtime=fs.readFileSync(path.join(root,'src/core/engine.js'),'utf8');
+  const emulator=fs.readFileSync(path.join(root,'src/core/emulator.js'),'utf8');
+  assert.match(runtime,/this\.ensure\(\{onLog, freshRecovery\}\)/);
+  assert.match(emulator,/freshRecovery\?\.profileId === startupProfile && this\._coldBoot/);
+  assert.match(emulator,/prioritizeFreshRecovery\(variants, freshRecovery, \{ pinned \}\)/);
+});
 test('fresh guest shutdown is requested once, never on changed ownership, never force-killed',async()=>{
   const {requestFreshGuestStop}=require('../src/core/guest-ui-health');
   let requests=0,checks=0,clock=0,eligible=true;

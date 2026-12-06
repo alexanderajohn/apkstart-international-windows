@@ -1084,7 +1084,7 @@ class EmulatorEngine {
    * 启动 + 自动重试。
    * @param {Function} probe 异步回调，返回 'ok' | 'pending' | 'fatal'
    */
-  async start({ headless = false, onLog = () => {}, probe = null, maxAttempts = 4 } = {}) {
+  async start({ headless = false, onLog = () => {}, probe = null, maxAttempts = 4, freshRecovery = null } = {}) {
     const startupProfile=store.profiles.currentId();
     const startupAvd=activeAvdName();
     if (this.proc && !this.proc.killed) {
@@ -1214,6 +1214,19 @@ class EmulatorEngine {
       variants.sort((a, b) => rank(a) - rank(b));
       if (variants[0] && variants[0].gpu === badGpu && variants.length > 1) {
         onLog(`上次 ${badGpu} 渲染后端启动即崩溃，本次改用 ${variants[1].gpu} 先试`);
+      }
+    }
+
+    // The recovery request is scoped to this call and its verified Profile.
+    // Normal boots keep their existing order; nothing is persisted.
+    if (freshRecovery?.profileId === startupProfile && this._coldBoot) {
+      const pinned = !!(s.engine.gpuMode && s.engine.gpuMode !== 'auto') ||
+        !!drivers.gpuModeToArg(this._driverEffect?.gpuMode);
+      const reordered = doctor.prioritizeFreshRecovery(variants, freshRecovery, { pinned });
+      if (reordered !== variants) {
+        this.log('First-boot recovery GPU: ' + freshRecovery.gpu + ' -> ' + reordered[0].gpu);
+        onLog('Android recovery is trying a different graphics backend without deleting Profile data.');
+        variants = reordered;
       }
     }
 
@@ -1398,7 +1411,7 @@ class EmulatorEngine {
         }
         return {
           ok: true, serial: this.serial, port, accel: accelInfo, logFile,
-          profile: {...profile, gpu:plan.gpu, softwareRendering:/^(?:software|swiftshader(?:_indirect)?|swangle|lavapipe)$/.test(plan.gpu)}, attempts: this.attempts, bootMs, quickBoot: true, network,
+          profile: {...profile, gpu:plan.gpu, accel:plan.accel, memoryMB:plan.memoryMB, cores:plan.cores, softwareRendering:/^(?:software|swiftshader(?:_indirect)?|swangle|lavapipe)$/.test(plan.gpu)}, attempts: this.attempts, bootMs, quickBoot: true, network,
           freshData: avd.data?.ok === true && avd.data?.created === true && !forceWipe && !plan.wipe && !avd.wipePending,
         };
       }

@@ -371,6 +371,23 @@ function planVariants(profile) {
   return [...unique.values()];
 }
 
+// A first-boot System UI ANR is not proof of a bad GPU. For the one
+// authorized cold recovery, try another already-planned renderer first,
+// keeping the successful boot's acceleration and resource allocation.
+// Never change a user's pinned renderer, a driver override, or settings.
+function prioritizeFreshRecovery(variants, failed, { pinned = false } = {}) {
+  if (pinned || !failed || !Array.isArray(variants) || variants.length < 2 ||
+      !failed.gpu || !failed.emulatorVersion) return variants;
+  const sameResources = plan => plan.emulatorVersion === failed.emulatorVersion &&
+    plan.accel === failed.accel && plan.memoryMB === failed.memoryMB &&
+    plan.cores === failed.cores && plan.wipe === false;
+  const index = variants.findIndex(plan => sameResources(plan) &&
+    plan.gpu !== failed.gpu &&
+    /^(?:swangle|swiftshader(?:_indirect)?|software)$/.test(plan.gpu));
+  if (index <= 0) return variants;
+  return [variants[index], ...variants.filter((_, i) => i !== index)];
+}
+
 /** 检测一对空闲端口（emulator console + adb 注册端口必须相邻偶数/奇数） */
 function isPortFree(port) {
   return new Promise((resolve) => {
@@ -613,7 +630,7 @@ function vcRedistOk() {
 
 module.exports = {
   hostInfo, freeDiskMB, isAsciiPath, shortPath, lcdFor, liteProfile,
-  versionNumbers, gpuCandidates, detectGpuVendor, gpuVendorFromNames, chooseProfile, planVariants,
+  versionNumbers, gpuCandidates, detectGpuVendor, gpuVendorFromNames, chooseProfile, planVariants, prioritizeFreshRecovery,
   overridesFromSettings, autoProfile,
   freePortPair, freeAdbPort, snapshotKey, imageIdentity,
   diagnose, describeProfile, writeReport, vcRedistOk,

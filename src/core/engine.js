@@ -319,7 +319,7 @@ class Runtime {
     return args;
   }
 
-  async boot({ install = false, onLog = () => {} } = {}) {
+  async boot({ install = false, onLog = () => {}, freshRecovery = null } = {}) {
     assertRestoreFinished(store.profiles);
     if (store.profileSwitching) throw Error('Android Profile is switching');
     if (store.backupLocked) throw new Error('Android cannot boot during backup/restore');
@@ -330,7 +330,7 @@ class Runtime {
 
     // 首选：官方 emulator（自带设备模型与 GPU 转译，体验最好）
     if (env.emulator.ok && env.sysimg.ok) {
-      return this.bootEmulator({ env, onLog });
+      return this.bootEmulator({ env, onLog, freshRecovery });
     }
 
     return this.bootQemu({ install, env, onLog });
@@ -340,7 +340,7 @@ class Runtime {
    * 用官方 emulator 启动 Android。
    * 与 QEMU+ISO 不同，这里没有"安装系统"这一步：镜像本身就是系统，首次启动即开机。
    */
-  async bootEmulator({ env, onLog = () => {} } = {}) {
+  async bootEmulator({ env, onLog = () => {}, freshRecovery = null } = {}) {
     const profileId = store.profiles.currentId();
     if (this.vmStarting) {
       const started = Date.now();
@@ -422,6 +422,7 @@ class Runtime {
         headless: this.settings.engine.headless !== false,
         onLog,
         probe,
+        freshRecovery,
       });
       // start() 失败时是「返回 {ok:false}」而不是抛异常（磁盘不足、多次重试仍失败等）。
       // 老实现不看这个字段，直接把 ok:true 往上返回 —— 上层于是认为「已经就绪」，
@@ -893,12 +894,12 @@ class Runtime {
    * 幂等入口：预热与用户点击可能同时发生，共用一个 Promise，
    * 避免两边各判断一次「没在线」后各自拉起一台模拟器（AVD 锁冲突 + 双倍内存）。
    */
-  async ensure({ onLog = () => {} } = {}) {
+  async ensure({ onLog = () => {}, freshRecovery = null } = {}) {
     assertRestoreFinished(store.profiles);
     if (store.profileSwitching) throw Error('Android Profile is switching');
     if (store.backupLocked) throw new Error('Android cannot start during profile backup/restore');
     if (this._ensurePromise) return this._ensurePromise;
-    const p = this._ensureInner({ onLog });
+    const p = this._ensureInner({ onLog, freshRecovery });
     this._ensurePromise = p;
     const clear = () => { if (this._ensurePromise === p) this._ensurePromise = null; };
     p.then(clear, clear);
@@ -937,7 +938,15 @@ class Runtime {
     if(!eligible())throw Error('Android Profile changed during recovery');
     this._profileOwnedRuntime=false;
     this.emulator.forceColdBootOnNextStart();
-    const next=await this.ensure({onLog});
+    const freshRecovery = {
+      profileId: expectedId,
+      gpu: rt.profile?.gpu,
+      accel: rt.profile?.accel,
+      memoryMB: rt.profile?.memoryMB,
+      cores: rt.profile?.cores,
+      emulatorVersion: rt.profile?.emulatorVersion,
+    };
+    const next=await this.ensure({onLog, freshRecovery});
     if(!next.ok)throw Error(next.error || 'Android cold boot recovery failed');
     const nextOwner=readOwner(store.profiles,expectedId);
     if(!nextOwner || nextOwner.boot===owner.boot)throw Error('Cannot verify a new Android boot after recovery');
@@ -945,7 +954,7 @@ class Runtime {
     return next;
   }
 
-  async _ensureInner({ onLog = () => {} } = {}) {
+  async _ensureInner({ onLog = () => {}, freshRecovery = null } = {}) {
     const id = store.profiles.currentId();
     const owner = readOwner(store.profiles,id);
     const client = this.client(owner?.serial || this.emuSerial);
@@ -994,7 +1003,7 @@ class Runtime {
       // 接管失败时先把这些孤儿清掉，再冷启，保证「关掉再开」一定能起来。
 
       try {
-        const r = await this.boot({ onLog });
+        const r = await this.boot({ onLog, freshRecovery });
         if (r.ok) return { ok: true, client: r.client, engine: 'emulator', profile: r.profile, network: r.network || null, freshData:r.freshData===true, reused:r.reused===true };
         return {
           ok: false, error: r.error, env,
