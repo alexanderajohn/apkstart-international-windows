@@ -559,7 +559,7 @@ class EmulatorEngine {
   buildArgs({
     headless = true, accel = 'auto', port = 5554,
     gpu = 'software', memoryMB = 2048, cores = 2,
-    snapshot = true, wipe = false, lcd = null,
+    snapshot = true, wipe = false, lcd = null, recoveryNoAudio = false,
   } = {}) {
     // 驱动可以固定渲染后端 / 强制软件模拟。放在最前面算进 gpu/accel，
     // 这样后面所有逻辑（-accel off、config.ini 的 hw.gpu.mode）都跟着它走。
@@ -571,7 +571,7 @@ class EmulatorEngine {
       '-avd', activeAvdName(),
       '-port', String(port),
       // 音频：默认开启（让安卓应用的提示音/视频声音能放出来）。      // 仅当用户在设置里显式关闭时才传 -no-audio 省一点 CPU。
-      ...(this.settings?.engine?.audio === false ? ['-no-audio'] : []),
+      ...(this.settings?.engine?.audio === false || recoveryNoAudio ? ['-no-audio'] : []),
       '-no-boot-anim',
       '-no-metrics',
       // 关掉崩溃上报：一旦历史崩溃报告存在，emulator 会弹「同意上传」模态框，
@@ -642,9 +642,11 @@ class EmulatorEngine {
       headless, accel: plan.accel, port: plan.port, gpu: plan.gpu,
       memoryMB: plan.memoryMB, cores: plan.cores,
       snapshot: plan.snapshot, wipe: plan.wipe, lcd: plan.lcd,
+      recoveryNoAudio: plan.recoveryNoAudio === true,
     });
     this._logWrite(logFile, `\n--- ${new Date().toISOString()} ${plan.label} ---\n${loc.emulatorExe} ${args.join(' ')}\n`);
 
+    this._bootAudioDriverFailed = false;
     const proc = spawn(loc.emulatorExe, args, {
       cwd: path.dirname(loc.emulatorExe),
       env,
@@ -668,6 +670,7 @@ class EmulatorEngine {
         buf = lines.pop() || '';
         for (const l of lines) {
           if (!l.trim()) continue;
+          if (this.proc === proc && /Could not init [`'"]?dsound[`'"]? audio driver/i.test(l)) this._bootAudioDriverFailed = true;
           this.log(l.trim());
           this._logWrite(logFile, `${l.trim()}\n`);
         }
@@ -1225,7 +1228,17 @@ class EmulatorEngine {
     if (freshRecovery?.profileId === startupProfile && this._coldBoot) {
       const pinned = !!(s.engine.gpuMode && s.engine.gpuMode !== 'auto') ||
         !!drivers.gpuModeToArg(this._driverEffect?.gpuMode);
-      const reordered = doctor.prioritizeFreshRecovery(variants, freshRecovery, { pinned });
+      // Test the host audio failure independently from the graphics backend.
+      // Do not persist the temporary mute or change guest data.
+      const audioRetry = this._bootAudioDriverFailed === true && s.engine.audio !== false &&
+        variants.find(v => v.gpu === freshRecovery.gpu && v.accel === freshRecovery.accel &&
+          v.cores === freshRecovery.cores && v.memoryMB === freshRecovery.memoryMB &&
+          v.emulatorVersion === freshRecovery.emulatorVersion && v.wipe === false);
+      if (audioRetry) {
+        variants = [{ ...audioRetry, recoveryNoAudio: true }, ...variants.filter(v => v !== audioRetry)];
+        onLog('Android recovery: host audio driver failed; retrying once without audio. Audio settings and Profile data are unchanged.');
+      }
+      const reordered = audioRetry ? variants : doctor.prioritizeFreshRecovery(variants, freshRecovery, { pinned });
       if (reordered !== variants) {
         this.log('First-boot recovery GPU: ' + freshRecovery.gpu + ' -> ' + reordered[0].gpu);
         onLog('Android recovery is trying a different graphics backend without deleting Profile data.');

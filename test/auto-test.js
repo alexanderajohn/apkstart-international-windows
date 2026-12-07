@@ -685,6 +685,8 @@ const { AdbClient, friendlyInstallError, friendlyLaunchError } = require('../src
     Object.defineProperty(emu, 'settings', { configurable: true, get: () => ({ engine: { audio: true } }) });
     const on = emu.buildArgs({ headless: false, gpu: 'software' }).join(' ');
     assert(!/-no-audio/.test(on), 'audio=true 时不应传 -no-audio');
+    assert(emu.buildArgs({ recoveryNoAudio: true }).includes('-no-audio'), 'fresh recovery can temporarily disable failed host audio');
+    assert(!emu.buildArgs().includes('-no-audio'), 'recovery must not persist the audio override');
     // 关闭后才应带 -no-audio
     Object.defineProperty(emu, 'settings', { configurable: true, get: () => ({ engine: { audio: false } }) });
     const off = emu.buildArgs({ headless: false, gpu: 'software' }).join(' ');
