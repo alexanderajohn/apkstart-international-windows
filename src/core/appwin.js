@@ -217,27 +217,7 @@ class AppWindow {
       this.scheduleFit(6);
     });
     this.win.on('minimize', () => { if(!this.detachedMode && this.lastEmbedOk)this.agent.hide().catch(() => {}); });
-    this.win.on('close', () => { this._closing = true; });
-    this.win.on('closed', () => {
-      clearTimeout(this._fitTimer);
-      this._fitTimer = null;
-      if (this._selfClose) return;   // close() 自己在 park 完成后收尾
-      this.win = null;
-      const pkg = this.pkg;
-      this.pkg = null;
-      this._closing = false;
-      // 不走 close() 的关闭路径（Alt+F4、任务栏关闭、系统关机）也必须停掉安卓应用、
-      // 把模拟器窗口摘下来。否则窗口消失了但应用还在后台跑，用户再点开会因为
-      // 「已在运行」直接切过去，看起来就是「关不掉」。
-      if (pkg && this._onCloseApp) {
-        try { this._onCloseApp(pkg); } catch (_) { /* ignore */ }
-      }
-      const task=Promise.resolve(this.agent && this.agent.park()).catch(() => {}).then(() => {
-        if (this._closedCb) this._closedCb(pkg);
-      });
-      this._parkingTask=task;
-      task.finally(()=>{if(this._parkingTask===task)this._parkingTask=null;});
-    });
+    this._bindShellClose(this.win);
     // 只在「应用窗口真正处于前台」且至少一项鼠标映射开启时装全局钩子；
     // 失焦/关闭立即卸载，绝不让 ApkStart 在后台拖慢整个系统的鼠标。
     this.win.on('focus', () => this._syncHook(true));
@@ -248,6 +228,39 @@ class AppWindow {
     // 多出一个黑色空壳窗口 —— 用户反馈的「打开应用出现多个窗口」有一半来自这里。
     if (fullscreen && !this.detachedMode) this.win.maximize();
     return this.win;
+  }
+
+  _bindShellClose(shell) {
+    // Native OS close must follow the asynchronous park-before-destroy
+    // path, exactly like our titlebar button.
+    shell.on('close', event => {
+      if (this.win !== shell) {
+        if (this._selfClose) event.preventDefault();
+        return;
+      }
+      event.preventDefault();
+      this._closing = true;
+      this.close().catch(() => {});
+    });
+    shell.on('closed', () => {
+      // destroy() emits closed, not close. Only handle forced destruction here.
+      if (this._selfClose || this.win !== shell) return;
+      this._stopNativeWatch();
+      this._nativeHandle = null;
+      clearTimeout(this._fitTimer);
+      this._fitTimer = null;
+      this._syncHook(false);
+      this.lastEmbedOk = false;
+      const pkg = this.pkg, closeApp = this._onCloseApp, closed = this._closedCb;
+      this.win = null;
+      this.pkg = null;
+      this._closing = false;
+      const task = Promise.resolve().then(() => this.agent && this.agent.park(0)).catch(() => {})
+        .then(async () => { if (pkg && closeApp) await Promise.resolve(closeApp(pkg)).catch(() => {}); })
+        .then(() => { if (closed) closed(pkg); });
+      this._parkingTask = task;
+      task.finally(() => { if (this._parkingTask === task) this._parkingTask = null; }).catch(() => {});
+    });
   }
 
   _pointerOptions() {
@@ -652,6 +665,10 @@ class AppWindow {
     if (!this.isOpen) return this._parkingTask || Promise.resolve();
     const win = this.win;
     const pkg = this.pkg;
+    const closed = this._closedCb;
+    clearTimeout(this._fitTimer);
+    this._fitTimer = null;
+    this._fitEpoch = (this._fitEpoch || 0) + 1;
     this._syncHook(false);
     this.lastEmbedOk = false;
     const closeApp=(!keepApp&&pkg&&this._onCloseApp)?this._onCloseApp:null;
@@ -662,13 +679,13 @@ class AppWindow {
       try { win.destroy(); } catch (_) { /* ignore */ }
       this._selfClose = false;
       this._closing = false;
-      if (this._closedCb) this._closedCb(pkg);
+      if (closed) closed(pkg);
     };
-    const task=Promise.resolve(this.agent && this.agent.park(0)).catch(() => {})
+    const task=Promise.resolve().then(() => this.agent && this.agent.park(0)).catch(() => {})
       .then(async()=>{if(closeApp)await Promise.resolve(closeApp(pkg)).catch(()=>{});})
       .then(done, done);
     this._parkingTask=task;
-    task.finally(()=>{if(this._parkingTask===task)this._parkingTask=null;});
+    task.finally(()=>{if(this._parkingTask===task)this._parkingTask=null;}).catch(()=>{});
     return task;
   }
 

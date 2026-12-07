@@ -882,26 +882,59 @@ test('cold boot avoids PackageManager and ActivityManager calls until boot_compl
 });
 
 
-test('app-owned native host experiment is isolated from the existing desktop release gate',()=>{
+test('display experiment uses real packaged handoff and preserves the native release gate',()=>{
   const smoke=fs.readFileSync(path.join(root,'scripts/asi/windows-shell-smoke.ps1'),'utf8');
   const probe=fs.readFileSync(path.join(root,'scripts/asi/native-host-probe.ps1'),'utf8');
   assert.match(smoke,/Assert-WindowState \$handle \$false \$true\s+\} catch \{[\s\S]*?Invoke-OwnedNativeHostProbe \$handle \$label[\s\S]*?throw \$maximizeFailure/);
   assert.match(probe,/ASI_RUNNER_KIND -ne 'github-hosted'/);
   assert.match(probe,/Get-NativeAppWindows \$Label/);
-  assert.match(probe,/GetParent\(child\)==form\.Handle/);
-  assert.match(probe,/GetAncestor\(child,2\)==form\.Handle/);
-  assert.match(probe,/NativeCommand\(\$hostHandle,0xF030\)/);
-  assert.match(probe,/NativeCommand\(\$hostHandle,0xF120\)/);
-  assert.match(probe,/NativeCommand\(\$hostHandle,0xF020\)/);
-  assert.match(probe,/Assert-RenderedCalculator \$Child 'host-probe-maximized' \$hostHandle/);
-  assert.match(probe,/Assert-RenderedCalculator \$Child 'host-probe-restored' \$hostHandle/);
-  assert.match(probe,/SetParent\(child,IntPtr\.Zero\)/);
-  assert.match(probe,/Refusing to destroy a host with a live child/);
-  assert.match(probe,/finally\s*\{\s*if\(\$hostProbe\)\{\$hostProbe\.Dispose\(\)\}/);
-  assert.doesNotMatch(probe,/Save-DesktopPhase|report\.complete/);
+  assert.match(probe,/Invoke-OwnedControl \$manager\[0\] \$Label/);
+  assert.match(probe,/launch ok \$pkg embed=true/);
+  assert.match(probe,/VisibleOwnedQtChildren\(\$HostHandle,\$owned\)/);
+  for(const command of ['0xF030','0xF120','0xF020','0xF060'])assert.ok(probe.includes('Send-HostControl '+command));
+  assert.match(probe,/Assert-RenderedCalculator \$surface 'host-probe-maximized' \$hostHandle/);
+  assert.match(probe,/Assert-RenderedCalculator \$surface 'host-probe-restored' \$hostHandle/);
+  assert.match(probe,/owned-desktop-check.cjs present/);
+  assert.doesNotMatch(probe,/\bSetParent\s*\(|Save-DesktopPhase|report\.complete/);
   const capture=smoke.slice(smoke.indexOf('function Assert-RenderedCalculator'),smoke.indexOf('function Save-DesktopPhase'));
   assert.match(capture,/CaptureBounds\(\$Handle\)/);
   assert.match(capture,/FocusForCapture\(\$FocusHandle\)/);
   assert.match(capture,/OwnsPoint\(\$Handle/);
   assert.match(capture,/if\(!\$guestReady\)\{throw/);
+  assert.match(capture,/if\(!\$captureCounts\.captured\)\{throw/);
+});
+
+
+test('native shell close waits for parking, deduplicates close requests and preserves cleanup ordering',async()=>{
+  const vm=require('node:vm'),{EventEmitter}=require('node:events');
+  const source=fs.readFileSync(path.join(root,'src/core/appwin.js'),'utf8');
+  const mod={exports:{}};
+  vm.runInNewContext(source,{module:mod,exports:mod.exports,require:id=>{
+    if(id==='electron'||id==='./pointer'||id==='./store'||id==='./geometry')return {};
+    return require(id);
+  },setTimeout,clearTimeout,Buffer,console});
+  const {AppWindow}=mod.exports;
+  const order=[];
+  let release;
+  const parked=new Promise(resolve=>{release=resolve;});
+  const view=new AppWindow({agent:{park:async()=>{order.push('park');await parked;order.push('parked');}}});
+  const shell=new EventEmitter();
+  let destroyed=false;
+  shell.isDestroyed=()=>destroyed;
+  shell.destroy=()=>{order.push('destroy');destroyed=true;shell.emit('closed');};
+  view.win=shell;view.pkg='org.fossify.math';view._syncHook=()=>{};
+  view.onCloseApp(async pkg=>{assert.equal(pkg,'org.fossify.math');order.push('stop-app');});
+  view._closedCb=pkg=>{assert.equal(pkg,'org.fossify.math');order.push('closed-callback');};
+  view._bindShellClose(shell);
+  const request=()=>{let blocked=false;shell.emit('close',{preventDefault:()=>{blocked=true;}});return blocked;};
+  assert.equal(request(),true);
+  const task=view._parkingTask;
+  await Promise.resolve();
+  assert.deepEqual(order,['park']);
+  assert.equal(request(),true);
+  assert.equal(destroyed,false);
+  assert.equal(view._parkingTask,task);
+  release();await task;
+  assert.deepEqual(order,['park','parked','stop-app','destroy','closed-callback']);
+  assert.equal(destroyed,true);
 });

@@ -96,6 +96,27 @@ public static class ShellWindowState {
     },IntPtr.Zero);
     return found.ToArray();
   }
+  public static IntPtr[] VisibleOwnedQtChildren(IntPtr host,int[] pids) {
+    var found=new List<IntPtr>();
+    if(!IsWindow(host)||GetAncestor(host,2)!=host)return found.ToArray();
+    EnumChildWindows(host,delegate(IntPtr h,IntPtr unused){
+      uint pid;Rect r;GetWindowThreadProcessId(h,out pid);
+      if(Array.IndexOf(pids,(int)pid)>=0&&GetAncestor(h,2)==host&&IsWindowVisible(h)&&
+         WindowClass(h).IndexOf("QWindowIcon",StringComparison.Ordinal)>=0&&GetWindowRect(h,out r)&&
+         r.right-r.left>=200&&r.bottom-r.top>=300)found.Add(h);
+      return true;
+    },IntPtr.Zero);
+    return found.ToArray();
+  }
+  public static string DescribeCaptureTarget(IntPtr target,IntPtr focus,int x,int y) {
+    IntPtr foreground=GetForegroundWindow();
+    IntPtr hit=WindowFromPoint(new Point{x=x,y=y});
+    uint hitPid=0,fgPid=0;
+    if(hit!=IntPtr.Zero)GetWindowThreadProcessId(hit,out hitPid);
+    if(foreground!=IntPtr.Zero)GetWindowThreadProcessId(foreground,out fgPid);
+    return String.Format("target={0} focus={1} foreground={2} fgPid={3} fgClass={4} hit={5} hitPid={6} hitClass={7} visible={8}",
+      target,focus,foreground,fgPid,WindowClass(foreground),hit,hitPid,WindowClass(hit),IsWindowVisible(target));
+  }
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, UIntPtr w, StringBuilder l, uint flags, uint timeout, out UIntPtr result);
   [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr h);
   [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr h);
@@ -361,8 +382,7 @@ function Invoke-FixtureUninstall([IntPtr]$Manager,[string]$Label,[string]$Packag
     if([ShellWindowState]::IsWindow($dialog)){throw 'Uninstall dialog did not close'}
 }
 function Assert-RenderedCalculator([IntPtr]$Handle,[string]$Phase,[IntPtr]$FocusHandle=[IntPtr]::Zero) {
-    # Only the architecture experiment supplies a separate parent HWND.
-    # Sample the actual Qt child pixels, never the parent or its letterbox.
+    # In embedded mode focus the app-owned host but sample the actual Qt child.
     if($FocusHandle -eq [IntPtr]::Zero){$FocusHandle=$Handle}
     # Capture only the owned fixture's interior in this disposable hosted desktop.
     # A visible HWND and topResumedActivity alone do not prove pixels are rendered.
@@ -371,20 +391,32 @@ function Assert-RenderedCalculator([IntPtr]$Handle,[string]$Phase,[IntPtr]$Focus
     node scripts/asi/owned-desktop-check.cjs capture $adb $profileId $pkg $guestFrame
     $guestReady=$LASTEXITCODE -eq 0
     [ShellWindowState]::ChildLayout($Handle) | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP ('desktop-layout-'+$Phase+'.txt')) -Encoding UTF8
+    $captureCounts=[ordered]@{focus=0;geometry=0;hit=0;captured=0}
+    $lastCaptureState=''
     for ($attempt=0;$attempt -lt 12;$attempt++) {
         $null=[ShellWindowState]::FocusForCapture($FocusHandle)
         Start-Sleep -Milliseconds 500
-        if (![ShellWindowState]::FocusForCapture($FocusHandle)) {continue}
+        if (![ShellWindowState]::FocusForCapture($FocusHandle)) {
+            $captureCounts.focus++
+            $lastCaptureState=[ShellWindowState]::DescribeCaptureTarget($Handle,$FocusHandle,0,0)
+            continue
+        }
         $b=[ShellWindowState]::CaptureBounds($Handle)
-        if (!$b -or $b[2] -lt 200 -or $b[3] -lt 300) {continue}
+        if (!$b -or $b[2] -lt 200 -or $b[3] -lt 300) {$captureCounts.geometry++;continue}
         $x=[int]($b[0]+$b[2]*0.12); $y=[int]($b[1]+$b[3]*0.20)
         $w=[int]($b[2]*0.76); $h=[int]($b[3]*0.70)
-        if (![ShellWindowState]::OwnsPoint($Handle,($x+[int]($w/2)),($y+[int]($h/2)))) {continue}
+        $cx=$x+[int]($w/2);$cy=$y+[int]($h/2)
+        if (![ShellWindowState]::OwnsPoint($Handle,$cx,$cy)) {
+            $captureCounts.hit++
+            $lastCaptureState=[ShellWindowState]::DescribeCaptureTarget($Handle,$FocusHandle,$cx,$cy)
+            continue
+        }
         $bitmap=[System.Drawing.Bitmap]::new($w,$h)
         $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
         try {
             $graphics.CopyFromScreen($x,$y,0,0,$bitmap.Size)
             $bitmap.Save($file,[System.Drawing.Imaging.ImageFormat]::Png)
+            $captureCounts.captured++
             $bright=0; $total=0; $min=255; $max=0
             $colors=[System.Collections.Generic.HashSet[string]]::new()
             for($i=1;$i -le 24;$i++) {
@@ -403,7 +435,10 @@ function Assert-RenderedCalculator([IntPtr]$Handle,[string]$Phase,[IntPtr]$Focus
             }
         } finally { $graphics.Dispose(); $bitmap.Dispose() }
     }
-    throw "Calculator window is black, flat, occluded or could not be captured ($Phase)"
+    Write-Host ("Desktop capture failure ${Phase}: "+($captureCounts|ConvertTo-Json -Compress))
+    Write-Host "Desktop capture state: $lastCaptureState"
+    if(!$captureCounts.captured){throw "Calculator desktop capture unavailable ($Phase); no pixel result"}
+    throw "Calculator window is black, flat or rendered incorrectly ($Phase)"
 }
 function Save-DesktopPhase([string]$Name) {
     $report.phases += $Name
@@ -535,8 +570,8 @@ console.log(id);
             $maximizeFailure=$_
             try {Trace-FailedNativeMaximize $handle $label}
             catch {Write-Warning ('Native maximize diagnostic failed: '+$_.Exception.Message)}
-            # Keep the existing gate red. Test an app-owned native host only
-            # after this exact real Qt window has failed its required control.
+            # Keep the native release gate red. Exercise the application's own
+            # display-mode handoff rather than reparenting its HWND externally.
             if($FreshRuntime -and $Fixture -eq 'calculator'){
                 try {
                     . (Join-Path $PSScriptRoot 'native-host-probe.ps1')
