@@ -108,6 +108,12 @@ public static class ShellWindowState {
     if(!IsWindow(h) || !IsWindowVisible(h))return false;
     return PostMessage(h,0x0112,new IntPtr((long)command),IntPtr.Zero);
   }
+  public static bool RespondsToMessage(IntPtr h) {
+    if (!IsWindow(h)) return false;
+    UIntPtr result;
+    // WM_NULL is a bounded responsiveness probe, never a state change.
+    return SendMessageTimeout(h,0,UIntPtr.Zero,null,2u,1500u,out result)!=IntPtr.Zero;
+  }
   public static bool FocusForCapture(IntPtr h) {
     SetForegroundWindow(h); return GetForegroundWindow()==h;
   }
@@ -233,6 +239,40 @@ function Assert-WindowState([IntPtr]$Handle, [bool]$Minimized, [bool]$Maximized)
     } until ([datetime]::UtcNow -ge $deadline)
     Save-WindowControlState $Handle "failed-minimized=$Minimized-maximized=$Maximized"
     throw "Window state did not reach minimized=$Minimized maximized=$Maximized"
+}
+# Diagnostic only, after the real SC_MAXIMIZE assertion has failed.
+# Never accept this probe as a successful maximize or suppress the gate error.
+function Trace-FailedNativeMaximize([IntPtr]$Handle,[string]$Label) {
+    if (@(Get-NativeAppWindows $Label) -notcontains $Handle) {return}
+    Save-WindowControlState $Handle 'maximize-diagnostic-before-direct'
+    $responsive=[ShellWindowState]::RespondsToMessage($Handle)
+    Write-Host "Native maximize diagnostic WM_NULL responsive=$responsive"
+    if(!$responsive){return}
+    try {
+        $element=[System.Windows.Automation.AutomationElement]::FromHandle($Handle)
+        $pattern=$null
+        if($element.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern,[ref]$pattern)){
+            Write-Host ("Native maximize UIA: CanMaximize={0} CanMinimize={1} VisualState={2}" -f $pattern.Current.CanMaximize,$pattern.Current.CanMinimize,$pattern.Current.WindowVisualState)
+        } else {Write-Host 'Native maximize UIA: WindowPattern unavailable'}
+    } catch {Write-Warning ('Native maximize UIA diagnostic unavailable: '+$_.Exception.Message)}
+    if (@(Get-NativeAppWindows $Label) -notcontains $Handle) {return}
+    try {
+        $queued=[ShellWindowState]::ShowWindowAsync($Handle,3)
+        Write-Host "Native maximize diagnostic SW_MAXIMIZE queued=$queued"
+        foreach($delay in @(100,400,1500)){
+            Start-Sleep -Milliseconds $delay
+            if (@(Get-NativeAppWindows $Label) -notcontains $Handle) {break}
+            Save-WindowControlState $Handle ("maximize-diagnostic-direct-after-{0}ms" -f $delay)
+        }
+    } finally {
+        if (@(Get-NativeAppWindows $Label) -contains $Handle) {
+            if([ShellWindowState]::IsZoomed($Handle)){
+                $null=[ShellWindowState]::ShowWindowAsync($Handle,9)
+                Start-Sleep -Milliseconds 300
+            }
+            Save-WindowControlState $Handle 'maximize-diagnostic-after-restore'
+        }
+    }
 }
 function Open-Apk([string]$Name, [string]$Source, [string]$Package, [string]$ProfileId, [string]$Button, [string]$ProfileField='Profile', [string]$PackageField='Package') {
     $apk = Join-Path $root $Name
@@ -486,7 +526,14 @@ console.log(id);
             Save-DesktopPhase 'Verified non-black calculator content before window state changes'
         }
         Invoke-NativeControl $handle $label 0xF030
-        Assert-WindowState $handle $false $true
+        try {
+            Assert-WindowState $handle $false $true
+        } catch {
+            $maximizeFailure=$_
+            try {Trace-FailedNativeMaximize $handle $label}
+            catch {Write-Warning ('Native maximize diagnostic failed: '+$_.Exception.Message)}
+            throw $maximizeFailure
+        }
         Invoke-NativeControl $handle $label 0xF120
         Assert-WindowState $handle $false $false
         Invoke-NativeControl $handle $label 0xF020

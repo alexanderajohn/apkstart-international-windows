@@ -806,3 +806,17 @@ test('failed boot retries wait for lock release and never stop a different or un
   await retireBootAttempt(opt);assert.equal(stops,1);assert.equal(releases,2);
   await assert.rejects(retireBootAttempt({...opt,eligible:()=>false}),/Profile changed/);
 });
+
+
+test('native maximize diagnostics preserve the real system-command gate',()=>{
+  const smoke=fs.readFileSync(path.join(root,'scripts/asi/windows-shell-smoke.ps1'),'utf8');
+  assert.match(smoke,/Invoke-NativeControl \$handle \$label 0xF030\s+try \{\s+Assert-WindowState \$handle \$false \$true\s+\} catch \{[\s\S]*?Trace-FailedNativeMaximize \$handle \$label[\s\S]*?throw \$maximizeFailure\s+\}/);
+  const trace=smoke.slice(smoke.indexOf('function Trace-FailedNativeMaximize'),smoke.indexOf('function Open-Apk'));
+  assert.match(trace,/Get-NativeAppWindows \$Label/);
+  assert.match(trace,/RespondsToMessage\(\$Handle\)/);
+  assert.match(trace,/ShowWindowAsync\(\$Handle,3\)/);
+  assert.match(trace,/Save-WindowControlState \$Handle/);
+  assert.match(trace,/finally/);
+  assert.doesNotMatch(trace,/Save-DesktopPhase/);
+  assert.match(smoke,/SendMessageTimeout\(h,0,UIntPtr\.Zero,null,2u,1500u,out result\)/);
+});
