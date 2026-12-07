@@ -880,3 +880,28 @@ test('cold boot avoids PackageManager and ActivityManager calls until boot_compl
   assert.match(emu,/let interval = bootPollDelay\(coldStart\)/);
   assert.match(emu,/interval = bootPollDelay\(coldStart, interval\)/);
 });
+
+
+test('app-owned native host experiment is isolated from the existing desktop release gate',()=>{
+  const smoke=fs.readFileSync(path.join(root,'scripts/asi/windows-shell-smoke.ps1'),'utf8');
+  const probe=fs.readFileSync(path.join(root,'scripts/asi/native-host-probe.ps1'),'utf8');
+  assert.match(smoke,/Assert-WindowState \$handle \$false \$true\s+\} catch \{[\s\S]*?Invoke-OwnedNativeHostProbe \$handle \$label[\s\S]*?throw \$maximizeFailure/);
+  assert.match(probe,/ASI_RUNNER_KIND -ne 'github-hosted'/);
+  assert.match(probe,/Get-NativeAppWindows \$Label/);
+  assert.match(probe,/GetParent\(child\)==form\.Handle/);
+  assert.match(probe,/GetAncestor\(child,2\)==form\.Handle/);
+  assert.match(probe,/NativeCommand\(\$hostHandle,0xF030\)/);
+  assert.match(probe,/NativeCommand\(\$hostHandle,0xF120\)/);
+  assert.match(probe,/NativeCommand\(\$hostHandle,0xF020\)/);
+  assert.match(probe,/Assert-RenderedCalculator \$Child 'host-probe-maximized' \$hostHandle/);
+  assert.match(probe,/Assert-RenderedCalculator \$Child 'host-probe-restored' \$hostHandle/);
+  assert.match(probe,/SetParent\(child,IntPtr\.Zero\)/);
+  assert.match(probe,/Refusing to destroy a host with a live child/);
+  assert.match(probe,/finally\s*\{\s*if\(\$hostProbe\)\{\$hostProbe\.Dispose\(\)\}/);
+  assert.doesNotMatch(probe,/Save-DesktopPhase|report\.complete/);
+  const capture=smoke.slice(smoke.indexOf('function Assert-RenderedCalculator'),smoke.indexOf('function Save-DesktopPhase'));
+  assert.match(capture,/CaptureBounds\(\$Handle\)/);
+  assert.match(capture,/FocusForCapture\(\$FocusHandle\)/);
+  assert.match(capture,/OwnsPoint\(\$Handle/);
+  assert.match(capture,/if\(!\$guestReady\)\{throw/);
+});

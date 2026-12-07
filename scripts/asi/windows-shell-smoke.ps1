@@ -360,7 +360,10 @@ function Invoke-FixtureUninstall([IntPtr]$Manager,[string]$Label,[string]$Packag
     while([ShellWindowState]::IsWindow($dialog) -and [datetime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 200}
     if([ShellWindowState]::IsWindow($dialog)){throw 'Uninstall dialog did not close'}
 }
-function Assert-RenderedCalculator([IntPtr]$Handle,[string]$Phase) {
+function Assert-RenderedCalculator([IntPtr]$Handle,[string]$Phase,[IntPtr]$FocusHandle=[IntPtr]::Zero) {
+    # Only the architecture experiment supplies a separate parent HWND.
+    # Sample the actual Qt child pixels, never the parent or its letterbox.
+    if($FocusHandle -eq [IntPtr]::Zero){$FocusHandle=$Handle}
     # Capture only the owned fixture's interior in this disposable hosted desktop.
     # A visible HWND and topResumedActivity alone do not prove pixels are rendered.
     $file=Join-Path $env:RUNNER_TEMP ('desktop-calculator-'+$Phase+'.png')
@@ -369,9 +372,9 @@ function Assert-RenderedCalculator([IntPtr]$Handle,[string]$Phase) {
     $guestReady=$LASTEXITCODE -eq 0
     [ShellWindowState]::ChildLayout($Handle) | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP ('desktop-layout-'+$Phase+'.txt')) -Encoding UTF8
     for ($attempt=0;$attempt -lt 12;$attempt++) {
-        $null=[ShellWindowState]::FocusForCapture($Handle)
+        $null=[ShellWindowState]::FocusForCapture($FocusHandle)
         Start-Sleep -Milliseconds 500
-        if (![ShellWindowState]::FocusForCapture($Handle)) {continue}
+        if (![ShellWindowState]::FocusForCapture($FocusHandle)) {continue}
         $b=[ShellWindowState]::CaptureBounds($Handle)
         if (!$b -or $b[2] -lt 200 -or $b[3] -lt 300) {continue}
         $x=[int]($b[0]+$b[2]*0.12); $y=[int]($b[1]+$b[3]*0.20)
@@ -532,6 +535,14 @@ console.log(id);
             $maximizeFailure=$_
             try {Trace-FailedNativeMaximize $handle $label}
             catch {Write-Warning ('Native maximize diagnostic failed: '+$_.Exception.Message)}
+            # Keep the existing gate red. Test an app-owned native host only
+            # after this exact real Qt window has failed its required control.
+            if($FreshRuntime -and $Fixture -eq 'calculator'){
+                try {
+                    . (Join-Path $PSScriptRoot 'native-host-probe.ps1')
+                    Invoke-OwnedNativeHostProbe $handle $label
+                } catch {Write-Warning ('Native host experiment failed: '+$_.Exception.Message)}
+            }
             throw $maximizeFailure
         }
         Invoke-NativeControl $handle $label 0xF120
