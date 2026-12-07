@@ -820,3 +820,49 @@ test('native maximize diagnostics preserve the real system-command gate',()=>{
   assert.doesNotMatch(trace,/Save-DesktopPhase/);
   assert.match(smoke,/SendMessageTimeout\(h,0,UIntPtr\.Zero,null,2u,1500u,out result\)/);
 });
+
+
+test('cold boot avoids PackageManager and ActivityManager calls until boot_completed',async()=>{
+  const {readBootSample,bootPollDelay}=require('../src/core/boot-probe');
+  const a='01234567-89ab-cdef-0123-456789abcdef',b='01234567-89ab-cdef-0123-456789abcdee';
+  const pkg='package:/system/framework/framework-res.apk';
+  const fixture=(...answers)=>{
+    const calls=[];
+    return {calls,shell:async cmd=>{calls.push(cmd);assert.ok(answers.length,'unexpected shell query');return answers.shift();}};
+  };
+  for(const property of ['0','']){
+    const c=fixture(property+'\n'+a);
+    assert.deepEqual(await readBootSample(c,true,a),{status:'booting'});
+    assert.equal(c.calls.length,1);
+    assert.doesNotMatch(c.calls[0],/pm path|am get/);
+  }
+  const first=fixture('1\n'+a,pkg+'\nRUNNING_UNLOCKED\n'+a);
+  assert.deepEqual(await readBootSample(first,true),{status:'booting',boot:a});
+  assert.equal(first.calls.length,2);
+  const stable=fixture('1\n'+a,pkg+'\nRUNNING_UNLOCKED\n'+a);
+  assert.deepEqual(await readBootSample(stable,true,a),{status:'ok',boot:a});
+  const changed=fixture('1\n'+a,pkg+'\nRUNNING_UNLOCKED\n'+b);
+  assert.deepEqual(await readBootSample(changed,true,a),{status:'pending'});
+  const locked=fixture('1\n'+a,pkg+'\nRUNNING_LOCKED\n'+a);
+  assert.deepEqual(await readBootSample(locked,true,a),{status:'pending'});
+  const noPackage=fixture('1\n'+a,'RUNNING_UNLOCKED\n'+a);
+  assert.deepEqual(await readBootSample(noPackage,true,a),{status:'pending'});
+  const missingIdentity=fixture('1');
+  assert.deepEqual(await readBootSample(missingIdentity,true,a),{status:'pending'});
+  assert.equal(missingIdentity.calls.length,1);
+  const legacy=fixture('1',pkg);
+  assert.deepEqual(await readBootSample(legacy,false),{status:'ok'});
+  await assert.rejects(readBootSample({shell:async()=>{throw Error('device offline');}},true,a),/offline/);
+  assert.equal(bootPollDelay(true),3000);
+  assert.equal(bootPollDelay(true,1200),3000);
+  assert.equal(bootPollDelay(false),200);
+  assert.equal(bootPollDelay(false,200),320);
+  assert.equal(bootPollDelay(false,1200),1200);
+  const engine=fs.readFileSync(path.join(root,'src/core/engine.js'),'utf8');
+  const emu=fs.readFileSync(path.join(root,'src/core/emulator.js'),'utf8');
+  assert.match(engine,/previousReadyBoot = sample\.boot/);
+  assert.match(engine,/catch \(e\) \{\s*previousReadyBoot = undefined/);
+  assert.match(engine,/identifyStartedGuest\(client, store\.profiles, profileId, previousReadyBoot\)/);
+  assert.match(emu,/let interval = bootPollDelay\(coldStart\)/);
+  assert.match(emu,/interval = bootPollDelay\(coldStart, interval\)/);
+});

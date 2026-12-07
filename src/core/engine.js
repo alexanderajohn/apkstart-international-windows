@@ -12,6 +12,7 @@ const net = require('net');
 const fs = require('fs');
 const { identifyGuest, identifyStartedGuest, readOwner, recordOwner, verifyOwner, verifyOwnerWhenReady } = require('./runtime-owner');
 const {requestFreshGuestStop}=require('./guest-ui-health');
+const {readBootSample}=require('./boot-probe');
 const path = require('path');
 const { AdbClient, isUnauthorizedError } = require('./adb');
 const store = require('./store');
@@ -363,14 +364,11 @@ class Runtime {
 
     this.vmStarting = true;
     try {
-      // probe 交给 EmulatorEngine 的开机循环：进程退出/致命日志时它会换一组参数重试
-      // 每轮只发一次 adb 命令：以前是 get-state + getprop + pm path 三次进程拉起，
-      // 快照恢复时一轮就差 300~500ms，正好卡在「点开应用」的观感上。
+      // Avoid unnecessary Binder calls during Android framework startup.
+      // Keep the same two-observation boot identity gate on API 34+.
       let lastAdbState;
       let previousReadyBoot;
       const api34 = Number(env?.sysimg?.api) >= 34;
-      const bootQuery = 'getprop sys.boot_completed; pm path android' +
-        (api34 ? '; am get-started-user-state 0; cat /proc/sys/kernel/random/boot_id' : '');
       const diagUnauthorized = () => ({
         code: 'ADB_UNAUTHORIZED',
         title: '安卓调试授权未完成（授权对话框）',
@@ -383,21 +381,11 @@ class Runtime {
         }
         const c = this._probeClient;
         try {
-          const out = String(await c.shell(bootQuery, { timeout: 8000 }));
-          const lines = out.split(/\r?\n/).map((l) => l.trim());
-          const booted = lines[0] === '1' || /^1$/.test(lines[0] || '');
-          const pmReady = lines.some((l) => /^package:/.test(l));
+          const sample = await readBootSample(c, api34, previousReadyBoot);
           if (this.emulator.lastDiagnosis?.code === 'ADB_UNAUTHORIZED') this.emulator.lastDiagnosis = null;
           lastAdbState = 'online';
-          if (booted && pmReady && !api34) return 'ok';
-          if (booted && pmReady && lines.includes('RUNNING_UNLOCKED')) {
-            const boot = lines.find(line => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(line));
-            if (boot && previousReadyBoot === boot) return 'ok';
-            previousReadyBoot = boot;
-            return 'booting';
-          }
-          previousReadyBoot = undefined;
-          return booted ? 'pending' : 'booting';
+          previousReadyBoot = sample.boot;
+          return sample.status;
         } catch (e) {
           previousReadyBoot = undefined;
           const raw = String(e?.raw || e?.stdout || e?.message || '');

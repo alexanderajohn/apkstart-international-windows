@@ -19,6 +19,7 @@ const { AdbClient } = require('./adb');
 const { readOwner, verifyOwner } = require('./runtime-owner');
 const { recoverAvdLocks, waitForAvdLocks } = require('./avd-locks');
 const { retireBootAttempt } = require('./guest-ui-health');
+const {bootPollDelay}=require('./boot-probe');
 const { extractAvd } = require('./runtime-readiness');
 const doctor = require('./doctor');
 const drivers = require('./drivers');
@@ -1280,6 +1281,9 @@ class EmulatorEngine {
       }
       // eslint-disable-next-line no-await-in-loop
       const forceWipe = !!this._forceWipe;
+      const coldStart = this._coldBoot || avd.data?.created === true || plan.snapshot === false ||
+        this.settings?.engine?.keepSnapshot === false || !this.hasSnapshot() ||
+        forceWipe || plan.wipe || avd.wipePending;
       this._forceWipe = false;
       // _coldBoot 只对这次 spawn 生效，避免之后每次开机都退化成长时间冷启动
       const {proc:attemptProc}=this.spawnOnce({ ...plan, wipe: plan.wipe || avd.wipePending || forceWipe }, { headless, onLog, logFile });
@@ -1342,10 +1346,9 @@ class EmulatorEngine {
       let fatal = false;
       let sawBooting = false;
       let waitingForConsent = false;
-      // 快照恢复往往几秒内就能起，固定 3 秒一次意味着平均要多等 1.5 秒才「发现」
-      // 它已经好了。这里从 200ms 起步逐步放宽到 1.2 秒：开机早期能立刻抓到，
-      // 长引导过程也不会把 CPU 花在轮询上。
-      let interval = 200;
+      // Quickboot retains fast detection. A cold guest is already busy
+      // initializing system services, so sample at a low, bounded cadence.
+      let interval = bootPollDelay(coldStart);
       let lastNotice = 0;
       // eslint-disable-next-line no-await-in-loop
       while (Date.now() - started < timeout) {
@@ -1380,7 +1383,7 @@ class EmulatorEngine {
         }
         // eslint-disable-next-line no-await-in-loop
         await sleep(interval);
-        interval = Math.min(1200, Math.round(interval * 1.6));
+        interval = bootPollDelay(coldStart, interval);
       }
 
       if (ok) {
