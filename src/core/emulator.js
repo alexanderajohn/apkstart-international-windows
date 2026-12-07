@@ -1183,10 +1183,12 @@ class EmulatorEngine {
     }
 
     // 与设置页 / 诊断报告共用同一个入口，保证「显示的」就是「实跑的」
+    const host = doctor.hostInfo();
     const profile = doctor.autoProfile({
       settings: s, accel: accelInfo, emulatorVersion: emuVersion, diskMB,
-      port: startPort, adbPort,
+      port: startPort, adbPort, host,
     });
+    onLog(`Android host budget: ${host.cores} logical CPUs, ${host.freeMB} MB available RAM`);
     this.profile = profile;
     let variants = doctor.planVariants(profile).slice(0, maxAttempts);
     // 驱动指定了渲染后端 / 要求软件模拟时，每一轮都按它来：

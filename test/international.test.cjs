@@ -682,7 +682,7 @@ test('software renderer uses compact automatic display with host CPU headroom',(
   const opts={host:{totalMB:16384,freeMB:12000,cores:4,tmp:root},accel:{ok:true},emulatorVersion:'37.3.10',diskMB:60000,gpuVendor:'virtual'};
   const p=chooseProfile(opts);
   assert.equal(p.gpu,'swiftshader');assert.equal(p.softwareRendering,true);
-  assert.deepEqual(p.lcd,{w:540,h:960,dpi:240});assert.equal(p.cores,3);
+  assert.deepEqual(p.lcd,{w:540,h:960,dpi:240});assert.equal(p.cores,2);
   assert.equal(p.bootTimeoutMs,420000);
   const save=chooseProfile({...opts,settings:{engine:{resourceMode:'save'}}});
   assert.equal(save.cores,2);
@@ -692,6 +692,19 @@ test('software renderer uses compact automatic display with host CPU headroom',(
   assert.equal(hardware.softwareRendering,false);assert.equal(hardware.lcd.w,720);
   const constrained=chooseProfile({...opts,host:{...opts.host,freeMB:3500}});
   assert.equal(constrained.cores,2);
+  // Virtual software rendering must not steal the host's scheduling budget.
+  // Same upstream half-host budget; manual settings and renderer overrides
+  // stay available rather than forcing a CI-specific profile.
+  for(const cores of [4,5,6,8,12]){
+    const host={...opts.host,cores};
+    const automatic=chooseProfile({...opts,host});
+    assert.equal(automatic.cores,Math.min(4,Math.max(2,Math.floor(cores/2))));
+    assert.equal(automatic.memoryMB,3072);
+  }
+  const manualThree=chooseProfile({...opts,overrides:{cores:3,gpuMode:'swangle'}});
+  assert.equal(manualThree.cores,3);assert.equal(manualThree.gpu,'swangle');
+  assert.equal(chooseProfile({...opts,settings:{engine:{liteMode:false}}}).cores,2);
+  assert.equal(chooseProfile({...opts,host:{...opts.host,cores:8},settings:{engine:{resourceMode:'save'}}}).cores,2);
   // Keep the empirically tested preference narrow; user and older-version
   // choices remain available and GPU failure fallbacks never wipe data.
   const {gpuCandidates,planVariants}=require('../src/core/doctor');
@@ -709,6 +722,7 @@ test('software renderer uses compact automatic display with host CPU headroom',(
   assert.ok(variants.every(v=>v.wipe===false));
   const emulator=fs.readFileSync(path.join(root,'src/core/emulator.js'),'utf8');
   assert.ok(emulator.includes('|gpu=${gpu}|accel=${accel}'));
+  assert.ok(emulator.includes('|${cores}cpu|${memoryMB}mb|'));
   assert.match(emulator,/if \(snapshotStale \|\| wipe\) this\.invalidateSnapshot\(\)/);
 });
 test('first-boot ANR recovery prioritizes a different compatible renderer without changing resources',()=>{

@@ -245,13 +245,11 @@ function chooseProfile({
   const gpus = gpuCandidates(emulatorVersion,gpuVendor);
   const gpu = overrides.gpuMode && gpus.includes(overrides.gpuMode) ? overrides.gpuMode : gpus[0];
   const softwareRendering = /^(?:software|swiftshader(?:_indirect)?|swangle|lavapipe)$/.test(gpu);
-  // Virtual display adapters use the CPU for graphics even with WHPX active.
-  // Give first-boot system services a spare guest CPU when the host has room.
-  // Explicit CPU settings and the low-resource preset still take precedence.
-  if (gpuVendor === 'virtual' && softwareRendering && accelOk && !overrides.cores &&
-      rmode !== 'save' && host.cores >= 4 && host.freeMB >= memoryMB + 2048) {
-    cores = Math.max(cores,Math.min(4,host.cores-1));
-  }
+  // Keep the upstream half-host CPU budget even with WHPX. Software
+  // rendering and the Windows host also need scheduling time; extra guest
+  // vCPUs are not free host capacity. The previous virtual-adapter boost
+  // gave 3 of 4 logical CPUs to Android, including on first-boot ANRs.
+  // Explicit CPU settings and the resource-saving preset remain authoritative.
 
   // 渲染分辨率：auto 时按加速状态选（软件模拟降到 540x960 保流畅）
   // 横屏优先：横屏是由「物理面板尺寸」决定的，必须写进 AVD 并重启才生效，
