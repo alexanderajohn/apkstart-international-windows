@@ -885,6 +885,8 @@ test('cold boot avoids PackageManager and ActivityManager calls until boot_compl
 test('display experiment uses real packaged handoff and preserves the native release gate',()=>{
   const smoke=fs.readFileSync(path.join(root,'scripts/asi/windows-shell-smoke.ps1'),'utf8');
   const probe=fs.readFileSync(path.join(root,'scripts/asi/native-host-probe.ps1'),'utf8');
+  // Windows PowerShell 5.1 dot-sources non-ASCII scripts using ANSI without BOM.
+  assert.equal(probe.charCodeAt(0),0xfeff,'localized PowerShell probe must be UTF-8 with BOM');
   assert.match(smoke,/Assert-WindowState \$handle \$false \$true\s+\} catch \{[\s\S]*?Invoke-OwnedNativeHostProbe \$handle \$label[\s\S]*?throw \$maximizeFailure/);
   assert.match(probe,/ASI_RUNNER_KIND -ne 'github-hosted'/);
   assert.match(probe,/Get-NativeAppWindows \$Label/);
@@ -904,6 +906,27 @@ test('display experiment uses real packaged handoff and preserves the native rel
   assert.match(capture,/if\(!\$captureCounts\.captured\)\{throw/);
 });
 
+
+test('embedded attach shows its own host before calling the agent and rejects stale results',async()=>{
+  const vm=require('node:vm');
+  const source=fs.readFileSync(path.join(root,'src/core/appwin.js'),'utf8');
+  const mod={exports:{}};
+  vm.runInNewContext(source,{module:mod,exports:mod.exports,require:id=>{
+    if(id==='electron'||id==='./pointer'||id==='./store'||id==='./geometry')return {};
+    return require(id);
+  },setTimeout,clearTimeout,Buffer,console});
+  const {AppWindow}=mod.exports;
+  let visible=false, calls=0, resolveAttach;
+  const host={isDestroyed:()=>false,isVisible:()=>visible,isMinimized:()=>false,show:()=>{visible=true;}};
+  const view=new AppWindow({agent:{embed:()=>{assert.equal(visible,true);calls++;return new Promise(resolve=>{resolveAttach=resolve;});}}});
+  view.win=host;view.detachedMode=false;view._hwnd=()=>123;view._rect=()=>({x:0,y:38,w:400,h:700});
+  const result=view.embed();
+  assert.equal(calls,1);
+  view.win={isDestroyed:()=>false};
+  resolveAttach({ok:true});
+  assert.equal(await result,false);
+  assert.equal(view.lastEmbedOk,false);
+});
 
 test('native shell close waits for parking, deduplicates close requests and preserves cleanup ordering',async()=>{
   const vm=require('node:vm'),{EventEmitter}=require('node:events');

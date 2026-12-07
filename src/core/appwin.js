@@ -413,11 +413,17 @@ class AppWindow {
   async embed() {
     this._stopNativeWatch();
     if (!this.isOpen) return false;
+    const host = this.win;
+    const current = () => this.isOpen && this.win === host && !this.detachedMode;
+    // The agent checks effective visibility, including the ancestor HWND.
+    // Attaching to a hidden shell can fail even when SetParent succeeds.
+    if (!current()) return false;
+    if (!host.isVisible() && !host.isMinimized()) host.show();
     let last = null;
     this.lastEmbedOk = false;
     this.lastEmbedError = '';
     for (let attempt = 0; attempt < 4; attempt += 1) {
-      if (!this.isOpen) return false;
+      if (!current()) return false;
       const hwnd = this._hwnd();
       if (!hwnd) return false;
       // 外部若提供了候选句柄（历史接口，当前恒为 null）；拿不到就等一下再试
@@ -433,7 +439,9 @@ class AppWindow {
         }
       }
       // eslint-disable-next-line no-await-in-loop
+      if (!current()) return false;
       const r = await this.agent.embed(hwnd, this._rect(), targets).catch((e) => ({ ok: false, error: e.message }));
+      if (!current()) return false;
       last = r;
       if (r && r.ok) { this.lastEmbedOk = true; return true; }
       // eslint-disable-next-line no-await-in-loop

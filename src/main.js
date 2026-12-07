@@ -504,7 +504,9 @@ async function attachAppWindow() {
     // 独立窗口不需要标题栏里那块区域了，直接让模拟器窗口自己露出来
     return appWin.openDetached().catch(() => false);
   }
+  const launchHost = appWin.win;
   const attached=await appWin.embed().catch(() => false);
+  if (!appWin.isOpen || appWin.win !== launchHost) return false;
   if(attached)return true;
   // Recover a confirmed SetParent/attachment failure using the existing native
   // window route for this session only. Do not change the stored preference.

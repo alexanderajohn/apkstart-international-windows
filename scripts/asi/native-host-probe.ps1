@@ -1,4 +1,4 @@
-# Diagnostic only, after native Qt controls fail, on a disposable hosted runner.
+﻿# Diagnostic only, after native Qt controls fail, on a disposable hosted runner.
 # Exercise the packaged app's real handoff; external SetParent would invalidate
 # its native-close watcher and could stop the APK mid-experiment.
 function Invoke-OwnedNativeHostProbe([IntPtr]$Child,[string]$Label) {
