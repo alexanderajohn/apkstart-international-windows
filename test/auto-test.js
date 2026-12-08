@@ -2362,7 +2362,7 @@ const { AdbClient, friendlyInstallError, friendlyLaunchError } = require('../src
     // 抛 "Assignment to constant variable."，整个启动失败。
     assert(/let rt = await this\.runtime\.ensure\(\{ onLog \}\)/.test(installerJs),
       'rt 必须是 let，否则重启换 client 时会崩');
-    assert(/if \(replaced && replaced\.client\) rt = replaced;/.test(installerJs), '要接受新的 rt');
+    assert(/if \(replaced && replaced\.client\)\s*\{\s*rt = replaced;\s*afterInstall = false;\s*\}\s*owner=await verifyLaunchTarget\(\);/.test(installerJs), '要接受新的 rt，清除旧安装状态并重新验证归属');
   });
 
   await test('切换应用不能留空屏：独立模式下等待期间要显示壳窗口', () => {
@@ -2460,7 +2460,8 @@ const { AdbClient, friendlyInstallError, friendlyLaunchError } = require('../src
     assert(/if \(launchInFlight\.pkg === pkg\)[\s\S]{0,120}return launchInFlight\.promise;/.test(mainJs),
       '同一个应用连点要复用进行中的那次');
     assert(/launch queued \$\{pkg\}/.test(mainJs), '换应用要排队而不是把运行时抽走');
-    assert(/async function launchOne\(pkg\)/.test(mainJs), '原主体要拆成 launchOne');
+    assert(/async function launchOne\(pkg, \{ afterInstall = false \} = \{\}\)/.test(mainJs), '原主体要拆成 launchOne');
+    assert(/runtime\.withApkOperation\(\(\) => launchOne\(pkg, \{ afterInstall \}\)\)\.finally\(\(\) => \{\s*if \(launchInFlight === entry\) launchInFlight = null;/.test(mainJs), '串行启动必须传递安装状态并在 finally 释放');
     assert(/launchInFlight = entry;/.test(mainJs), '要在 finally 里清空，避免卡死后续启动');
   });
 
