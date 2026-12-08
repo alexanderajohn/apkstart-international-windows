@@ -13,7 +13,7 @@ const { installSession, waitForInstallReady, confirmInstalledParts, reconcileExi
 const store = require('./store');
 const { autoGrantEnabled } = require('./permission-policy');
 const { parseApk } = require('./apk');
-const {waitGuestUi}=require('./guest-ui-health');
+const {waitGuestUi,needsNativeForegroundPreparation}=require('./guest-ui-health');
 const { assertProfileGuest, assertProfileUnchanged } = require('./profile-runtime-guard');
 const { iconToIco, writeShortcut, safeFileName, shortcutExt } = require('./shortcut');
 
@@ -315,7 +315,12 @@ class Installer {
     } else if (iconFallback === 'webp-decode-failed') {
       warnings.push('应用图标（WebP）解码失败，快捷方式暂时使用占位图标。');
     }
-    client.batteryOptimizeOff(meta.package).catch(() => {});
+    // The native path does not need a persistent Android battery exemption.
+    // Avoid an unawaited device-idle write racing the first Activity launch.
+    if(settings.display?.windowEmbed!==false){
+      await checkGuest();
+      await client.batteryOptimizeOff(meta.package).catch(() => {});
+    }
     // 装应用时作废了旧快照，这里补排一次：空闲时把「已装好新应用」的状态存下来，
     // 否则下次开机要重新冷启动（20 多秒）。
     try { this.runtime.scheduleSnapshotSave?.(12000); } catch (_) { /* ignore */ }
@@ -440,7 +445,7 @@ class Installer {
     return this.changePackage(pkg,store.profiles.currentId(),true);
   }
 
-  async launch(pkg, { onLog = () => {}, beforeStart = null, onMark = () => {}, onAppUp = null } = {}) {
+  async launch(pkg, { onLog = () => {}, beforeStart = null, onMark = () => {}, onAppUp = null, afterInstall = false } = {}) {
     const expectedProfileId=store.profiles.currentId();
     const app = store.getApp(pkg);
     if(!app)throw new Error('Cannot launch an app outside the active Android Profile');
@@ -476,20 +481,37 @@ class Installer {
       const replaced = await beforeStart(rt);
       // beforeStart 可以返回一个新的 rt（重启运行时后旧 client 已失效），
       // 后续全部用新的。不返回就继续用原来的。
-      if (replaced && replaced.client) rt = replaced;
+      if (replaced && replaced.client) { rt = replaced; afterInstall = false; }
       owner=await verifyLaunchTarget();
     }
     const checkGuest=()=>owner?verifyOwner(rt.client,store.profiles,expectedProfileId,owner):assertProfileGuest({expectedProfileId,getProfileId:()=>store.profiles.currentId(),client:rt.client,serial:rt.client?.serial,engine:rt.engine});
     await checkGuest();
     const nativeDisplay=store.getSettings().display?.windowEmbed===false;
     const inspectUi=owner&&nativeDisplay;
+    const nativePostInstall=!!(inspectUi&&afterInstall);
     if(inspectUi){
       onMark('checking Android window and input readiness');
-      const health=await waitGuestUi(rt.client,{checkGuest,timeoutMs:90000,intervalMs:3000,minStableMs:6000,onDiagnostic:onLog});
-      if(!health.ready){
-        this.runtime.emulator.snapshotWorthSaving=false;
-        this.runtime.emulator.invalidateSnapshot();
-        throw Error(health.error);
+      const stableUi=()=>waitGuestUi(rt.client,{checkGuest,timeoutMs:nativePostInstall?120000:90000,intervalMs:nativePostInstall?4000:3000,minStableMs:nativePostInstall?12000:6000,onDiagnostic:onLog});
+      const requireHealthy=health=>{
+        if(!health.ready){
+          this.runtime.emulator.snapshotWorthSaving=false;
+          this.runtime.emulator.invalidateSnapshot();
+          throw Error(health.error);
+        }
+      };
+      const health=await stableUi();
+      requireHealthy(health);
+      if(nativePostInstall){
+        // Match the SDK control: a healthy, awake guest does not need another
+        // device-idle/unlock sequence before launching the approved package.
+        await checkGuest();
+        const power=await rt.client.shell('dumpsys power',{timeout:8000}).catch(()=> '');
+        await checkGuest();
+        if(needsNativeForegroundPreparation(health,power)){
+          await rt.client.prepareForeground();
+          requireHealthy(await stableUi());
+        }
+        onMark('native post-install foreground verified');
       }
       onMark('Android interactive readiness confirmed');
     }
@@ -506,7 +528,9 @@ class Installer {
     // 之前这里调的是 ensureNetwork()，网络慢时会「停掉虚拟机 → 冷启动」，
     // 结果 adb 设备在安装途中消失，直接变成「红果打不开」。
     // 启动路径上绝不能做这种破坏性动作，等不到就先启动，大不了页面暂时加载慢。
-    if (rt.engine === 'emulator' || rt.engine === 'builtin') {
+    // Starting a just-installed native APK must not depend on Wi-Fi probes.
+    // The app can use the network normally after launch.
+    if (!nativePostInstall && (rt.engine === 'emulator' || rt.engine === 'builtin')) {
       let net = await this.runtime.waitForNetwork({ onLog, timeoutMs: 20000 }).catch(() => null);
       if (net && net.ok) {
         onLog(`虚拟机网络就绪（${net.ip || ''}）`);

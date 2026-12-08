@@ -1043,7 +1043,7 @@ async function installFromShell(filePath) {
   if (store.profileSwitching || store.profiles.currentId() !== profileId) {
     throw Error('Android Profile changed after installation; open the app from the original Profile.');
   }
-  await runLaunch(result.app.package);
+  await runLaunch(result.app.package, { afterInstall: true });
 }
 function reportShellError(error) {
   splashDone();
@@ -1107,7 +1107,7 @@ let launchInFlight = null;
 // 「软件模拟」提醒每个进程只弹一次，避免每次切应用都来一条系统通知
 let accelWarned = false;
 
-async function runLaunch(pkg) {
+async function runLaunch(pkg, { afterInstall = false } = {}) {
   if (installBusy) throw Error('An APK installation is in progress');
   if (store.profileSwitching) throw Error('Android Profile is switching');
   if (backupBusy) throw new Error('Backup or restore is in progress');
@@ -1127,14 +1127,14 @@ async function runLaunch(pkg) {
   if (store.profileSwitching || store.profiles.currentId() !== selected) throw Error('Android Profile changed while waiting to launch');
   if (installBusy || backupBusy) throw Error('Profile is busy');
   const entry = { pkg };
-  entry.promise = runtime.withApkOperation(() => launchOne(pkg)).finally(() => {
+  entry.promise = runtime.withApkOperation(() => launchOne(pkg, { afterInstall })).finally(() => {
     if (launchInFlight === entry) launchInFlight = null;
   });
   launchInFlight = entry;
   return entry.promise;
 }
 
-async function launchOne(pkg) {
+async function launchOne(pkg, { afterInstall = false } = {}) {
   const t0 = Date.now();
   const mark = (s) => appLog(`launch ${pkg} ${s} +${Date.now() - t0}ms`);
   // Early attachment improves startup latency but does not establish success.
@@ -1159,6 +1159,7 @@ async function launchOne(pkg) {
     if (winAgent) { try { await armAgent(winAgent); } catch (_) { /* ignore */ } }
 
     const r = await installer.launch(pkg, {
+      afterInstall,
       onLog: (m) => {
         send('runtime:log', m); appLog(`  rt ${translateSystem(m, 'en')}`);
         // 同步到开机动画
@@ -1207,8 +1208,12 @@ async function launchOne(pkg) {
         }
         appWin.setState({ tip: '正在打开应用…' });
         // 沉浸式 + 关动画 + 收起锁屏：只做一次，之后每次启动都秒进
-        await rt.client.prepareForeground().catch(() => {});
-        mark('foreground ready');
+        // A just-installed native APK must first pass the owned guest UI
+        // check in Installer.launch. Do not wake or modify an unhealthy guest.
+        if (!(afterInstall && rt.engine === 'emulator' && displaySettings().windowEmbed === false)) {
+          await rt.client.prepareForeground().catch(() => {});
+          mark('foreground ready');
+        } else mark('native post-install foreground preparation deferred');
         // 没有重启就返回 null（installer 用原来的 rt）
         return null;
       },

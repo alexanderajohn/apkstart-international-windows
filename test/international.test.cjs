@@ -619,6 +619,23 @@ test('Android foreground exits forced idle and a delayed boot callback cannot de
 });
 
 
+test('native post-install launch avoids unnecessary guest writes and preserves readiness checks',()=>{
+  const {needsNativeForegroundPreparation}=require('../src/core/guest-ui-health');
+  const healthy={ready:true,focused:['Window{123 u0 com.android.launcher3/.Launcher}']};
+  assert.equal(needsNativeForegroundPreparation(healthy,'  mWakefulness=Awake\n'),false);
+  assert.equal(needsNativeForegroundPreparation(healthy,'  mWakefulness=Asleep\n'),true);
+  assert.equal(needsNativeForegroundPreparation(healthy,''),true);
+  assert.equal(needsNativeForegroundPreparation({...healthy,focused:['Window{123 u0 NotificationShade}']},'mWakefulness=Awake'),true);
+  assert.equal(needsNativeForegroundPreparation({...healthy,ready:false},'mWakefulness=Awake'),true);
+  const main=fs.readFileSync(path.join(root,'src/main.js'),'utf8');
+  const installer=fs.readFileSync(path.join(root,'src/core/installer.js'),'utf8');
+  assert.match(main,/runLaunch\(result\.app\.package, \{ afterInstall: true \}\)/);
+  assert.match(main,/afterInstall && rt\.engine === 'emulator' && displaySettings\(\)\.windowEmbed === false/);
+  assert.match(installer,/if\(settings\.display\?\.windowEmbed!==false\)\{\s*await checkGuest\(\);\s*await client\.batteryOptimizeOff/);
+  assert.match(installer,/requireHealthy\(health\);[\s\S]*?needsNativeForegroundPreparation\(health,power\)[\s\S]*?requireHealthy\(await stableUi\(\)\)/);
+  assert.match(installer,/if \(!nativePostInstall && \(rt\.engine === 'emulator' \|\| rt\.engine === 'builtin'\)\)/);
+});
+
 test('interactive guest requires window focus and rejects System UI ANR even with a resumed Activity',()=>{
   const {parseGuestWindows}=require('../src/core/guest-ui-health');
   const pkg='org.fossify.math';

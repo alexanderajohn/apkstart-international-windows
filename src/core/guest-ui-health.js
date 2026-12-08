@@ -19,6 +19,12 @@ function parseGuestWindows(raw,pkg=null){
     (pkg===null||focused.some(matchPkg));
   return {ready,systemAnr,errors,focused,focusedApp,permissionPrompt:!errors.length&&permissionPrompt};
 }
+function needsNativeForegroundPreparation(health,power){
+  // Only an observed awake guest with normal focus can skip wake/unlock.
+  // Missing evidence, lockscreen or a non-awake state requires preparation.
+  return !health?.ready || !/^\s*mWakefulness=Awake\s*$/m.test(String(power||'')) ||
+    !health.focused?.length || health.focused.some(line=>/keyguard|lockscreen|notificationshade|statusbar/i.test(line));
+}
 async function readGuestUi(client,pkg=null){
   // 'dumpsys window windows' omits the display's mCurrentFocus on API 34.
   const raw=await client.shell('dumpsys window',{timeout:12000});
@@ -97,4 +103,4 @@ async function retireBootAttempt({eligible,ownsProcess,consoleAlive,deviceState,
   await waitRelease();
   if(!eligible())throw Error('Android Profile changed during recovery');
 }
-module.exports={parseGuestWindows,readGuestUi,waitGuestUi,requestFreshGuestStop,retireBootAttempt,SYSTEM_UI_ERROR,FOCUS_ERROR};
+module.exports={parseGuestWindows,needsNativeForegroundPreparation,readGuestUi,waitGuestUi,requestFreshGuestStop,retireBootAttempt,SYSTEM_UI_ERROR,FOCUS_ERROR};
