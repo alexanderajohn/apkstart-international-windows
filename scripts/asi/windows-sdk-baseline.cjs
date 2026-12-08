@@ -6,6 +6,22 @@ const {promisify}=require('node:util');
 const {setTimeout:delay}=require('node:timers/promises');
 const run=promisify(execFile),gpu=process.env.ASI_BASELINE_GPU,tag=process.env.ASI_BASELINE_IMAGE;
 const pkg='org.fossify.math',name='asi_stock_baseline',serial='emulator-5560';
+const os=require('node:os');
+const cores=Number(process.env.ASI_BASELINE_CORES||3),audio=process.env.ASI_BASELINE_AUDIO||'off',config=process.env.ASI_BASELINE_CONFIG||'stock';
+function minimalConfig(imagePath,tag,gpu,cores){
+  return [
+    'AvdId='+name,'avd.ini.displayname=ApkStart','avd.ini.encoding=UTF-8','abi.type=x86_64','hw.cpu.arch=x86_64',
+    'hw.cpu.ncore='+cores,'hw.ramSize=3072','vm.heapSize=384','image.sysdir.1='+imagePath.replace(/\\/g,'/')+'/',
+    'tag.id='+tag,'tag.display=Google Play','disk.dataPartition.size=6144M','hw.gpu.enabled=yes','hw.gpu.mode='+gpu,
+    'hw.keyboard=yes','hw.wifi=yes','hw.lcd.width=540','hw.lcd.height=960','hw.lcd.density=240','hw.mainKeys=no',
+    'ShowDeviceFrame=no','PlayStore.enabled=true','hw.sdCard=no','hw.audioInput=none','hw.camera.back=none',
+    'hw.camera.front=none','hw.gps=no','hw.sensors.orientation=no'
+  ].join('\n')+'\n';
+}
+function launchArgs(gpu,cores,audio){
+  return ['-avd',name,'-port','5560','-accel','on','-gpu',gpu,'-memory','3072','-cores',String(cores),
+    '-skin','540x960','-no-snapshot','-no-boot-anim',...(audio==='off'?['-noaudio']:[]),'-no-metrics'];
+}
 // Windows adb console output can contain CR CR LF, not just CR LF.
 // Normalize line separators only. The AVD name and success token remain exact.
 const normalizeSdkText=text=>String(text).replace(/\r+\n/g,'\n').trim();
@@ -16,12 +32,19 @@ function selfTest(){
   assert.throws(()=>assertAvdName(name+'\r\r\nKO',name));
   assert.throws(()=>assertAvdName(name+'\r\r\nOK\r\r\nextra',name));
   assert.equal(normalizeSdkText('1\r\r\npackage:/system/base.apk\r\r\nRUNNING_UNLOCKED\r\r\n'),'1\npackage:/system/base.apk\nRUNNING_UNLOCKED');
+  const ini=minimalConfig('C:\\sdk\\image','google_apis_playstore','swiftshader',2);
+  assert.match(ini,/^hw\.cpu\.ncore=2$/m);assert.match(ini,/^image\.sysdir\.1=C:\/sdk\/image\/$/m);
+  assert(launchArgs('swiftshader',2,'off').includes('-noaudio'));
+  assert(!launchArgs('swiftshader',2,'on').includes('-noaudio'));
+  assert.equal(launchArgs('swiftshader',3,'off')[launchArgs('swiftshader',3,'off').indexOf('-cores')+1],'3');
   console.log('SDK_TEXT_PARSER_SELF_TEST_OK');
 }
 async function main(){
   assert(process.platform==='win32'&&process.env.GITHUB_ACTIONS==='true'&&process.env.TEST_RUNNER_ENVIRONMENT==='github-hosted','Disposable Windows CI only');
   assert(['software','swiftshader'].includes(gpu));
   assert(['google_apis_playstore','google_apis'].includes(tag));
+  assert([2,3].includes(cores));assert(['on','off'].includes(audio));assert(['stock','minimal'].includes(config));
+  if(config==='minimal')assert.equal(tag,'google_apis_playstore');
   const temp=fs.realpathSync(process.env.RUNNER_TEMP),root=fs.mkdtempSync(path.join(temp,'asi-stock-'));
   const out=path.join(temp,'windows-sdk-baseline');fs.mkdirSync(out,{recursive:true});
   // Scope the same key directory to both SDK processes. Never change the
@@ -39,7 +62,8 @@ async function main(){
   fs.mkdirSync(process.env.ANDROID_AVD_HOME);fs.mkdirSync(userHome);
   const sdk=process.env.ANDROID_HOME,emulator=path.join(sdk,'emulator','emulator.exe'),adb=path.join(sdk,'platform-tools','adb.exe');
   const image='system-images;android-34;'+tag+';x86_64';
-  const report={scope:'Stock SDK only, not release validation',revision:process.env.GITHUB_SHA,gpu,image,phases:[],complete:false};
+  const report={scope:'Independent SDK control, not release validation; minimal variant tests config.ini only, not ApkStart userdata or wrapper',revision:process.env.GITHUB_SHA,case:process.env.ASI_BASELINE_CASE,gpu,image,cores,audio,config,host:{logicalCpus:os.availableParallelism(),totalMB:Math.round(os.totalmem()/1048576),freeMB:Math.round(os.freemem()/1048576)},phases:[],complete:false};
+  console.log('CONTROL_CONFIGURATION '+JSON.stringify(report));
   const save=()=>fs.writeFileSync(path.join(out,'result.json'),JSON.stringify(report,null,2)+'\n');
   const hostCmd=async(args,timeout=15000)=>normalizeSdkText((await run(adb,['-P','5045',...args],{timeout,windowsHide:true,maxBuffer:8*1024*1024})).stdout);
   const cmd=(args,timeout=15000)=>hostCmd(['-s',serial,...args],timeout);
@@ -71,7 +95,11 @@ async function main(){
   async function checkAvd(){assertAvdName(await cmd(['emu','avd','name']),name);}
   async function capture(label){
     for(const [file,args] of [['window',['shell','dumpsys','window']],['cpu',['shell','dumpsys','cpuinfo']],['anr',['shell','dumpsys','activity','lastanr']],['events',['logcat','-d','-b','events','-t','300']]]){
-      try{await checkAvd();fs.writeFileSync(path.join(out,label+'-'+file+'.txt'),await cmd(args,12000));}catch(_){console.log(file+' unavailable');}
+      try{await checkAvd();const evidence=await cmd(args,12000);fs.writeFileSync(path.join(out,label+'-'+file+'.txt'),evidence);
+        // Emit bounded diagnostic summaries on disposable test devices, not keys or arbitrary user logs.
+        if(file==='anr')console.log('CONTROL_ANR '+evidence.split(/\r?\n/).filter(l=>/ANR in |Reason:|CPU usage|Load:|system_server|com\.android\.systemui/i.test(l)).slice(0,24).join(' | ').slice(0,3000));
+        if(file==='cpu')console.log('CONTROL_CPU '+evidence.split(/\r?\n/).filter(l=>/Load:|TOTAL|system_server|com\.android\.systemui/i.test(l)).slice(0,15).join(' | ').slice(0,1800));
+      }catch(_){console.log(file+' unavailable');}
     }
     try{await checkAvd();const png=(await run(adb,['-s',serial,'exec-out','screencap','-p'],{timeout:15000,encoding:'buffer',maxBuffer:8*1024*1024})).stdout;
       if(png.length>1000&&png.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))fs.writeFileSync(path.join(out,label+'.png'),png);
@@ -123,13 +151,14 @@ async function main(){
       const cfg=path.join(process.env.ANDROID_AVD_HOME,name+'.avd','config.ini');
       let ini=fs.readFileSync(cfg,'utf8').replace(/^(?:disk\.dataPartition\.size|hw\.lcd\.(?:width|height|density)|skin\.(?:name|path))\s*=.*$/gm,'');
       ini+='\ndisk.dataPartition.size=6G\nhw.lcd.width=540\nhw.lcd.height=960\nhw.lcd.density=240\nskin.name=540x960\nskin.path=540x960\n';
+      if(config==='minimal')ini=minimalConfig(path.join(sdk,'system-images','android-34',tag,'x86_64'),tag,gpu,cores);
       fs.writeFileSync(cfg,ini);fs.writeFileSync(path.join(out,'avd-config.txt'),ini);
-      return {memoryMB:3072,cores:3,display:'540x960',gpu};
+      return {memoryMB:3072,cores,display:'540x960',gpu,audio,config};
     });
     await phase('Cold boot and verify interactive Android',async()=>{
       const fd=fs.openSync(path.join(out,'emulator.log'),'w');
-      try{guest=spawn(emulator,['-avd',name,'-port','5560','-accel','on','-gpu',gpu,'-memory','3072','-cores','3',
-        '-skin','540x960','-no-snapshot','-no-boot-anim','-noaudio','-no-metrics'],{stdio:['ignore',fd,fd],windowsHide:true});}
+      try{const args=launchArgs(gpu,cores,audio);report.launchArgs=args;save();console.log('CONTROL_ARGS '+JSON.stringify(args));
+        guest=spawn(emulator,args,{stdio:['ignore',fd,fd],windowsHide:true});}
       finally{fs.closeSync(fd);}
       guest.on('error',e=>console.error('Emulator spawn error',e.message));guest.unref();
       const end=Date.now()+12*60000;let previous='',ready=false,lastError='';

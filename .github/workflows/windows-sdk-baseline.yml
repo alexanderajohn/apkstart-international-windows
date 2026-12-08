@@ -13,19 +13,24 @@ concurrency:
   cancel-in-progress: true
 jobs:
   baseline:
-    name: Stock Android 14 (${{ matrix.image }}, ${{ matrix.gpu }})
+    name: Android 14 control (${{ matrix.case }})
     runs-on: windows-2025
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {image: google_apis_playstore, gpu: software}
-          - {image: google_apis_playstore, gpu: swiftshader}
-          - {image: google_apis, gpu: software}
+          - {case: stock-3-muted, image: google_apis_playstore, gpu: swiftshader, cores: 3, audio: 'off', config: stock}
+          - {case: stock-2-muted, image: google_apis_playstore, gpu: swiftshader, cores: 2, audio: 'off', config: stock}
+          - {case: stock-2-audio, image: google_apis_playstore, gpu: swiftshader, cores: 2, audio: 'on', config: stock}
+          - {case: minimal-config-2-muted, image: google_apis_playstore, gpu: swiftshader, cores: 2, audio: 'off', config: minimal}
     env:
       ASI_BASELINE_GPU: ${{ matrix.gpu }}
       ASI_BASELINE_IMAGE: ${{ matrix.image }}
+      ASI_BASELINE_CASE: ${{ matrix.case }}
+      ASI_BASELINE_CORES: ${{ matrix.cores }}
+      ASI_BASELINE_AUDIO: ${{ matrix.audio }}
+      ASI_BASELINE_CONFIG: ${{ matrix.config }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,7 +70,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-sdk-baseline-${{ matrix.image }}-${{ matrix.gpu }}
+          name: windows-sdk-baseline-${{ matrix.case }}
           path: ${{ runner.temp }}/windows-sdk-baseline/
           if-no-files-found: warn
           retention-days: 14
