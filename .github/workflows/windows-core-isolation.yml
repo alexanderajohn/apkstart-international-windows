@@ -1,0 +1,66 @@
+name: Windows actual core isolation
+on:
+  push:
+    branches: [experiment/core-runtime-isolation]
+    paths:
+      - '.github/workflows/windows-core-isolation.yml'
+      - 'scripts/asi/windows-core-isolation.cjs'
+      - 'src/core/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-core-isolation-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  core:
+    name: Actual Runtime and Installer (replicate ${{ matrix.replicate }})
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        replicate: [1, 2]
+    env:
+      ASI_BASELINE_IMAGE: google_apis_playstore
+      ASI_CORE_REPLICATE: ${{ matrix.replicate }}
+      TEST_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Validate isolated core harness
+        run: node --check scripts/asi/windows-core-isolation.cjs
+      - name: Install official Android SDK and verify fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors | ConvertTo-Json -Compress
+          Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion | ConvertTo-Json -Compress
+          $sdk=Get-ChildItem "$env:ANDROID_HOME/cmdline-tools" -Recurse -Filter sdkmanager.bat | Select-Object -First 1
+          if (!$sdk) {throw 'Android SDK command-line tools missing'}
+          if ($env:ASI_BASELINE_IMAGE -notin @('google_apis_playstore','google_apis')) {throw 'Unexpected SDK image'}
+          $image="system-images;android-34;$env:ASI_BASELINE_IMAGE;x86_64"
+          & $sdk.FullName "--sdk_root=$env:ANDROID_HOME" --install 'platform-tools' 'emulator' 'build-tools;35.0.0' $image
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          $sdk.DirectoryName | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          $fixture=Join-Path $env:RUNNER_TEMP 'baseline-calculator.apk'
+          Invoke-WebRequest -Uri 'https://github.com/FossifyOrg/Calculator/releases/download/1.4.0/calculator-10-foss-release.apk' -OutFile $fixture
+          if ((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne '7c5443c22d6d62c67dfe80df33ea9161ff0fa440f92590bcb45d7008b57613ed') {throw 'Unexpected fixture digest'}
+          java -jar "$env:ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" verify --verbose --print-certs $fixture
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - name: Run real core cold boot, approved install, launch, close, relaunch and uninstall
+        run: node scripts/asi/windows-core-isolation.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-core-isolation-${{ matrix.replicate }}
+          path: ${{ runner.temp }}/windows-core-isolation/
+          if-no-files-found: warn
+          retention-days: 14
