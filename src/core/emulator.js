@@ -1088,7 +1088,7 @@ class EmulatorEngine {
    * 启动 + 自动重试。
    * @param {Function} probe 异步回调，返回 'ok' | 'pending' | 'fatal'
    */
-  async start({ headless = false, onLog = () => {}, probe = null, maxAttempts = 4, freshRecovery = null } = {}) {
+  async start({ headless = false, onLog = () => {}, probe = null, maxAttempts = 4, freshRecovery = null, deferNetwork = false } = {}) {
     const startupProfile=store.profiles.currentId();
     const startupAvd=activeAvdName();
     if (this.proc && !this.proc.killed) {
@@ -1419,9 +1419,11 @@ class EmulatorEngine {
         // 丢光已装应用。现在给它 12 秒等待窗口（就绪即返回），真超时才提示，
         // 而且不再建议破坏性操作。
         let network = null;
-        try {
-          network = await this.checkNetwork('', { waitMs: 12000, interval: 3000 });
-        } catch (_) { /* 体检失败不算启动失败 */ }
+        if(!deferNetwork){
+          try {
+            network = await this.checkNetwork('', { waitMs: 12000, interval: 3000 });
+          } catch (_) { /* 体检失败不算启动失败 */ }
+        }else this.log('Network observation deferred during foreground APK operation');
         if (network && !network.ok) {
           onLog('⚠ 安卓虚拟机暂时没连上网（Wi-Fi 未关联或没拿到地址）。'
             + '需要联网的应用打开后可能一直黑屏：稍后重开应用即可；'

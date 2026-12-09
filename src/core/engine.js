@@ -13,6 +13,7 @@ const fs = require('fs');
 const { identifyGuest, identifyStartedGuest, readOwner, recordOwner, verifyOwner, verifyOwnerWhenReady } = require('./runtime-owner');
 const {requestFreshGuestStop}=require('./guest-ui-health');
 const {readBootSample}=require('./boot-probe');
+const {GuestObservationGate}=require('./guest-observation');
 const path = require('path');
 const { AdbClient, isUnauthorizedError } = require('./adb');
 const store = require('./store');
@@ -58,6 +59,7 @@ class Runtime {
     this._profileOwnedRuntime = false;
     this.installing = false;
     this._apkOperations = 0;
+    this._guestReads=new GuestObservationGate(()=>this.guestObservationBlocked);
     this.lastActivity = Date.now();
     this._watchdog = null;
     this._client = null;
@@ -174,12 +176,13 @@ class Runtime {
    * 所以第一次（或过期后）在后台跑一遍，结论缓存进 _lastNetwork，下一次轮询就能显示。
    */
   _probeNetworkInBackground() {
-    if (this._netProbing) return;
+    if (this._netProbing || this.guestObservationBlocked) return;
     const n = this._lastNetwork;
     if (n && Date.now() - n.at < 60000) return;  // 一分钟内刚查过，别重复
     this._netProbing = true;
-    this.emulator.checkNetwork(this.adbPath())
+    this.observeGuestRead(()=>this.emulator.checkNetwork(this.adbPath()))
       .then((r) => {
+        if(!r || this.guestObservationBlocked)return;
         this._lastNetwork = { ok: !!(r && r.ok), ip: (r && r.ip) || '', reason: (r && r.reason) || '', at: Date.now() };
       })
       .catch(() => { /* 查不到就保持原样，下一轮再试 */ })
@@ -190,7 +193,6 @@ class Runtime {
     const backend = this.backend;
     const env = await this.provisioner.checkEnv();
     const s = this.settings;
-    const client = this.client();
     const result = {
       mode: s.engine.mode,
       backend: backend.id,
@@ -233,22 +235,29 @@ class Runtime {
     }
 
     try {
-      result.deviceOnline = await client.isOnline();
-      if (result.deviceOnline) {
-        const [android, sdk, ff] = await Promise.all([
-          client.androidVersion().catch(() => ''),
-          client.sdkInt().catch(() => 0),
-          client.shell('settings get global enable_freeform_support').catch(() => '0'),
+      const observed=await this.observeGuestRead(async()=>{
+        const client=this.client();
+        const deviceOnline=await client.isOnline();
+        if(!deviceOnline || this.guestObservationBlocked)return {deviceOnline:false};
+        const [android,sdk,ff]=await Promise.all([
+          client.androidVersion().catch(()=> ''),
+          client.sdkInt().catch(()=>0),
+          client.shell('settings get global enable_freeform_support').catch(()=> '0'),
         ]);
-        result.android = android;
-        result.sdk = sdk;
-        result.freeform = String(ff).trim() === '1';
-        this._probeNetworkInBackground();
-      }
-    } catch (e) {
-      result.error = e.message;
+        return {deviceOnline,android,sdk,freeform:String(ff).trim()==='1'};
+      });
+      if(observed&&!this.guestObservationBlocked)Object.assign(result,observed);
+    } catch(e) {
+      result.error=e.message;
     }
-
+    // Transport availability is not interactive readiness during a foreground
+    // transaction. Do not issue another ADB probe just to paint the status bar.
+    if(this.guestObservationBlocked){
+      result.deviceOnline=false;result.ready=false;
+      result.phase=this.installing?'installing':'booting';
+      return result;
+    }
+    if(result.deviceOnline)this._probeNetworkInBackground();
     if (result.deviceOnline) result.ready = true;
     else if (!env.emulator.ok) result.needsSetup = 'emulator';
     else if (!env.sysimg.ok) result.needsSetup = 'sysimg';
@@ -364,6 +373,7 @@ class Runtime {
 
     this.vmStarting = true;
     try {
+      await this._guestReads.drain();
       // Avoid unnecessary Binder calls during Android framework startup.
       // Keep the same two-observation boot identity gate on API 34+.
       let lastAdbState;
@@ -411,6 +421,7 @@ class Runtime {
         onLog,
         probe,
         freshRecovery,
+        deferNetwork: this.apkOperationBusy,
       });
       // start() 失败时是「返回 {ok:false}」而不是抛异常（磁盘不足、多次重试仍失败等）。
       // 老实现不看这个字段，直接把 ok:true 往上返回 —— 上层于是认为「已经就绪」，
@@ -453,12 +464,18 @@ class Runtime {
 
   /** 空闲时保存 quickboot 快照：只在没有应用窗口时写盘，避免和应用启动抢 I/O */
   get apkOperationBusy() { return (this._apkOperations || 0)>0; }
+  get guestObservationBlocked(){
+    return this.apkOperationBusy || this.vmStarting || !!this._ensurePromise ||
+      !!store.profileSwitching || !!store.backupLocked;
+  }
+  observeGuestRead(read,fallback=null){return this._guestReads.run(read,fallback);}
 
   // A snapshot pauses the guest; do not allow it to race package writes or
   // activity startup. An already-running checkpoint must finish first.
   async withApkOperation(action) {
     this._apkOperations=(this._apkOperations||0)+1;
     try {
+      await this._guestReads.drain();
       if(this.emulator._snapshotWrite)await this.emulator._snapshotWrite.catch(()=>false);
       return await action();
     } finally {
@@ -887,7 +904,11 @@ class Runtime {
     if (store.profileSwitching) throw Error('Android Profile is switching');
     if (store.backupLocked) throw new Error('Android cannot start during profile backup/restore');
     if (this._ensurePromise) return this._ensurePromise;
-    const p = this._ensureInner({ onLog, freshRecovery });
+    // Publish the busy state before any asynchronous observation can start.
+    const p = Promise.resolve().then(async()=>{
+      await this._guestReads.drain();
+      return this._ensureInner({onLog,freshRecovery});
+    });
     this._ensurePromise = p;
     const clear = () => { if (this._ensurePromise === p) this._ensurePromise = null; };
     p.then(clear, clear);

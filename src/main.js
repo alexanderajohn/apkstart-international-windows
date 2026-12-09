@@ -1989,11 +1989,17 @@ function registerIpc() {
   ipcMain.handle('apps:list', async () => {
     const apps = store.getApps();
     const settings = store.getSettings();
-    let running = [];
-    try {
-      const c = runtime.client();
-      if (await c.isOnline()) running = await c.runningPackages();
-    } catch (_) { /* 运行时未启动时忽略 */ }
+    let running = runtime.activeApps;
+    // The catalog is local; no guest process enumeration is necessary while
+    // it is empty or a foreground runtime/APK transaction owns the guest.
+    if(apps.length){
+      try {
+        running=await runtime.observeGuestRead(async()=>{
+          const c=runtime.client();
+          return await c.isOnline()&&!runtime.guestObservationBlocked ? await c.runningPackages() : runtime.activeApps;
+        },running);
+      }catch(_){/* Retain the known local session state. */}
+    }
     return apps
       .map((a) => ({
         ...a,

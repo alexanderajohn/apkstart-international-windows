@@ -991,3 +991,40 @@ test('native shell close waits for parking, deduplicates close requests and pres
   assert.deepEqual(order,['park','parked','stop-app','destroy','closed-callback']);
   assert.equal(destroyed,true);
 });
+
+
+test('background guest observation drains prior reads and excludes new reads during core transactions',async()=>{
+  const {GuestObservationGate}=require('../src/core/guest-observation');
+  let busy=false,release,started=0,finished=false;
+  const gate=new GuestObservationGate(()=>busy);
+  const read=gate.run(()=>{started++;return new Promise(r=>{release=()=>{finished=true;r('read');};});});
+  await Promise.resolve();
+  assert.equal(started,1);
+  busy=true;
+  let drained=false;
+  const drain=gate.drain().then(()=>{drained=true;});
+  assert.equal(await gate.run(()=>{started++;throw Error('unexpected query');},'cached'),'cached');
+  assert.equal(drained,false);
+  release();
+  assert.equal(await read,'read');
+  await drain;
+  assert.equal(finished,true);assert.equal(drained,true);assert.equal(started,1);
+  busy=false;
+  const raced=gate.run(()=>{started++;return 'unexpected';},'deferred');
+  busy=true;
+  assert.equal(await raced,'deferred');
+  assert.equal(started,1);
+  busy=false;
+  await assert.rejects(gate.run(()=>{throw Error('read failed');}),/read failed/);
+  await gate.drain();assert.equal(gate.pending.size,0);
+  assert.equal(await gate.run(()=>++started),2);
+
+  const engine=fs.readFileSync(path.join(root,'src/core/engine.js'),'utf8');
+  const emulator=fs.readFileSync(path.join(root,'src/core/emulator.js'),'utf8');
+  const main=fs.readFileSync(path.join(root,'src/main.js'),'utf8');
+  assert.match(engine,/this\._apkOperations=\(this\._apkOperations\|\|0\)\+1;\s*try \{\s*await this\._guestReads\.drain\(\)/);
+  assert.match(engine,/deferNetwork: this\.apkOperationBusy/);
+  assert.match(emulator,/if\(!deferNetwork\)\{\s*try \{\s*network = await this\.checkNetwork/);
+  assert.match(engine,/const observed=await this\.observeGuestRead/);
+  assert.match(main,/if\(apps\.length\)\{[\s\S]*?running=await runtime\.observeGuestRead/);
+});
