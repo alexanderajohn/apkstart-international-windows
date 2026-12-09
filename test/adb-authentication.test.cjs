@@ -73,6 +73,8 @@ test('temporary offline boot probes keep the host daemon alive until Android is 
       },
     },
   };
+  const {GuestObservationGate}=require('../src/core/guest-observation');
+  runtime._guestReads=new GuestObservationGate(()=>runtime.vmStarting);
   const result = await Runtime.prototype.bootEmulator.call(runtime, {env:{accel:{ok:true}}});
   assert.equal(result.error, 'end of probe test');
   assert.equal(resets, 0);
@@ -125,6 +127,8 @@ test('API 34 requires two unlocked observations of the same boot before declarin
     }
     return {ok:false,error:'end of readiness test'};
   }}};
+  const {GuestObservationGate}=require('../src/core/guest-observation');
+  runtime._guestReads=new GuestObservationGate(()=>runtime.vmStarting);
   const result=await Runtime.prototype.bootEmulator.call(runtime,{env:{accel:{ok:true},sysimg:{api:34}}});
   assert.equal(result.error,'end of readiness test');
 });

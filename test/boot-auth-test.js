@@ -130,6 +130,8 @@ const adbDevices = (line) => `List of devices attached\n${line}\n`;
         return {ok:false,error:'probe complete'};
       }
     }};
+    const {GuestObservationGate}=require('../src/core/guest-observation');
+    runtime._guestReads=new GuestObservationGate(()=>runtime.vmStarting);
     const result=await Runtime.prototype.bootEmulator.call(runtime,{env:{accel:{ok:true}},onLog:text=>notices.push(text)});
     assert.equal(result.error,'probe complete');
     assert.equal(notices.filter(text=>text.includes('authorization prompt')).length,1);
