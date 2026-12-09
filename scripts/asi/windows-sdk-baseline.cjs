@@ -1,5 +1,5 @@
 'use strict';
-// Independent control: official SDK only; no ApkStart runtime code.
+// Independent SDK control; custom variant calls only the fork's userdata preparation method.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),net=require('node:net');
 const {spawn,execFile,execFileSync}=require('node:child_process');
 const {promisify}=require('node:util');
@@ -8,6 +8,7 @@ const run=promisify(execFile),gpu=process.env.ASI_BASELINE_GPU,tag=process.env.A
 const pkg='org.fossify.math',name='asi_stock_baseline',serial='emulator-5560';
 const os=require('node:os');
 const cores=Number(process.env.ASI_BASELINE_CORES||3),audio=process.env.ASI_BASELINE_AUDIO||'off',config=process.env.ASI_BASELINE_CONFIG||'stock';
+const userdataMode=process.env.ASI_BASELINE_USERDATA||'sdk';
 function minimalConfig(imagePath,tag,gpu,cores){
   return [
     'AvdId='+name,'avd.ini.displayname=ApkStart','avd.ini.encoding=UTF-8','abi.type=x86_64','hw.cpu.arch=x86_64',
@@ -45,12 +46,16 @@ async function main(){
   assert(['google_apis_playstore','google_apis'].includes(tag));
   assert([2,3].includes(cores));assert(['on','off'].includes(audio));assert(['stock','minimal'].includes(config));
   if(config==='minimal')assert.equal(tag,'google_apis_playstore');
+  assert(['sdk','custom'].includes(userdataMode));
+  if(userdataMode==='custom')assert.equal(config,'minimal');
   const temp=fs.realpathSync(process.env.RUNNER_TEMP),root=fs.mkdtempSync(path.join(temp,'asi-stock-'));
   const out=path.join(temp,'windows-sdk-baseline');fs.mkdirSync(out,{recursive:true});
   // Scope the same key directory to both SDK processes. Never change the
   // runner account's existing Android credentials or disable ADB authentication.
   // The private key stays outside uploaded evidence and lives only in this job.
   const userHome=path.join(root,'.android'),key=path.join(userHome,'adbkey');
+  process.env.APPDATA=path.join(root,'roaming');
+  process.env.LOCALAPPDATA=path.join(root,'local');
   process.env.HOME=root;
   process.env.USERPROFILE=root;
   process.env.ANDROID_SDK_HOME=root;
@@ -62,7 +67,7 @@ async function main(){
   fs.mkdirSync(process.env.ANDROID_AVD_HOME);fs.mkdirSync(userHome);
   const sdk=process.env.ANDROID_HOME,emulator=path.join(sdk,'emulator','emulator.exe'),adb=path.join(sdk,'platform-tools','adb.exe');
   const image='system-images;android-34;'+tag+';x86_64';
-  const report={scope:'Independent SDK control, not release validation; minimal variant tests config.ini only, not ApkStart userdata or wrapper',revision:process.env.GITHUB_SHA,case:process.env.ASI_BASELINE_CASE,gpu,image,cores,audio,config,host:{logicalCpus:os.availableParallelism(),totalMB:Math.round(os.totalmem()/1048576),freeMB:Math.round(os.freemem()/1048576)},phases:[],complete:false};
+  const report={scope:'Independent SDK control, not release validation; isolate exact fork userdata creation from SDK-managed seed',revision:process.env.GITHUB_SHA,case:process.env.ASI_BASELINE_CASE,gpu,image,cores,audio,config,userdataMode,host:{logicalCpus:os.availableParallelism(),totalMB:Math.round(os.totalmem()/1048576),freeMB:Math.round(os.freemem()/1048576)},phases:[],complete:false};
   console.log('CONTROL_CONFIGURATION '+JSON.stringify(report));
   const save=()=>fs.writeFileSync(path.join(out,'result.json'),JSON.stringify(report,null,2)+'\n');
   const hostCmd=async(args,timeout=15000)=>normalizeSdkText((await run(adb,['-P','5045',...args],{timeout,windowsHide:true,maxBuffer:8*1024*1024})).stdout);
@@ -154,6 +159,30 @@ async function main(){
       if(config==='minimal')ini=minimalConfig(path.join(sdk,'system-images','android-34',tag,'x86_64'),tag,gpu,cores);
       fs.writeFileSync(cfg,ini);fs.writeFileSync(path.join(out,'avd-config.txt'),ini);
       return {memoryMB:3072,cores,display:'540x960',gpu,audio,config};
+    });
+    await phase('Record or prepare fresh userdata seed',async()=>{
+      const avd=path.join(process.env.ANDROID_AVD_HOME,name+'.avd');
+      assert.equal(path.dirname(fs.realpathSync(avd)),fs.realpathSync(process.env.ANDROID_AVD_HOME));
+      const candidates=['userdata-qemu.img','userdata-qemu.img.qcow2'];
+      const inventory=()=>candidates.filter(f=>fs.existsSync(path.join(avd,f))).map(f=>({name:f,bytes:fs.statSync(path.join(avd,f)).size}));
+      const before=inventory();
+      const source=path.join(sdk,'system-images','android-34',tag,'x86_64','userdata.img');
+      const sourceBytes=fs.existsSync(source)?fs.statSync(source).size:null;
+      if(userdataMode==='custom'){
+        // Only a newly created, disposable AVD; preserve SDK-generated seed files.
+        const quarantine=path.join(root,'sdk-seed');fs.mkdirSync(quarantine);
+        for(const f of before)fs.renameSync(path.join(avd,f.name),path.join(quarantine,f.name));
+        assert.equal(inventory().length,0);
+        const {EmulatorEngine}=require('../../src/core/emulator');
+        const engine=Object.create(EmulatorEngine.prototype);
+        engine.locate=()=>({emulatorExe:emulator});
+        engine.log=line=>console.log('CONTROL_USERDATA '+String(line).slice(0,500));
+        const result=engine.ensureDataPartition(avd,6144);
+        assert(result?.ok&&result.created===true,'Exact fork fresh userdata preparation failed: '+JSON.stringify(result));
+      }
+      const evidence={mode:userdataMode,sourceBytes,before,after:inventory()};
+      console.log('CONTROL_USERDATA_EVIDENCE '+JSON.stringify(evidence));
+      return evidence;
     });
     await phase('Cold boot and verify interactive Android',async()=>{
       const fd=fs.openSync(path.join(out,'emulator.log'),'w');

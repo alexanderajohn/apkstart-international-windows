@@ -20,10 +20,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {case: stock-3-muted, image: google_apis_playstore, gpu: swiftshader, cores: 3, audio: 'off', config: stock}
-          - {case: stock-2-muted, image: google_apis_playstore, gpu: swiftshader, cores: 2, audio: 'off', config: stock}
-          - {case: stock-2-audio, image: google_apis_playstore, gpu: swiftshader, cores: 2, audio: 'on', config: stock}
-          - {case: minimal-config-2-muted, image: google_apis_playstore, gpu: swiftshader, cores: 2, audio: 'off', config: minimal}
+          - {case: sdk-a, image: google_apis_playstore, gpu: swiftshader, cores: 2, audio: 'off', config: minimal, userdata: sdk}
+          - {case: custom-a, image: google_apis_playstore, gpu: swiftshader, cores: 2, audio: 'off', config: minimal, userdata: custom}
+          - {case: sdk-b, image: google_apis_playstore, gpu: swiftshader, cores: 2, audio: 'off', config: minimal, userdata: sdk}
+          - {case: custom-b, image: google_apis_playstore, gpu: swiftshader, cores: 2, audio: 'off', config: minimal, userdata: custom}
     env:
       ASI_BASELINE_GPU: ${{ matrix.gpu }}
       ASI_BASELINE_IMAGE: ${{ matrix.image }}
@@ -31,6 +31,7 @@ jobs:
       ASI_BASELINE_CORES: ${{ matrix.cores }}
       ASI_BASELINE_AUDIO: ${{ matrix.audio }}
       ASI_BASELINE_CONFIG: ${{ matrix.config }}
+      ASI_BASELINE_USERDATA: ${{ matrix.userdata }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,6 +46,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           node scripts/asi/windows-sdk-baseline.cjs --self-test
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+      - name: Install repository Node dependencies for exact userdata method
+        if: matrix.userdata == 'custom'
+        run: npm ci --ignore-scripts
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - name: Install official Android SDK and verify fixture
         shell: pwsh
         run: |

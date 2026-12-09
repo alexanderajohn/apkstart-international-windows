@@ -10,7 +10,7 @@ test('all APK entry points converge on main-process native approval',()=>{
  assert.match(flow,/await runInstall\(filePath, \{openAfterInstall:true\}\)/);
  assert.match(flow,/if \(!result\?\.app\?\.package\) return;/);
  assert.match(flow,/store\.profiles\.currentId\(\) !== profileId/);
- assert.match(flow,/await runLaunch\(result\.app\.package\)/);
+ assert.match(flow,/await runLaunch\(result\.app\.package, \{ afterInstall: true \}\)/);
  assert.ok(flow.indexOf('await runInstall')<flow.indexOf('await runLaunch'));
  assert.ok(s.includes("const preview=await prepareInstall(filePath,profileId);"));
  assert.ok(s.includes("await withApprovedCopy(preview, store.profiles.currentId()"));
