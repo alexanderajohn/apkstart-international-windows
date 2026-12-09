@@ -213,6 +213,8 @@ test('APK operations wait for an in-flight snapshot and suppress new snapshots t
    adbPath:()=> 'adb', emulator:{running:()=>true,_snapshotWrite:new Promise(r=>complete=r),
    scheduleSnapshotSave:(_path,opts)=>{allowed=opts.isIdle;}}
  });
+ const {GuestObservationGate}=require('../src/core/guest-observation');
+ runtime._guestReads=new GuestObservationGate(()=>runtime.guestObservationBlocked);
  runtime._armSnapshotSave();
  assert.equal(allowed(),true);
  const work=runtime.withApkOperation(async()=>{entered=true;assert.equal(allowed(),false);return 'ok';});
