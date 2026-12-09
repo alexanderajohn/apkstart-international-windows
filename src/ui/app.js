@@ -680,15 +680,16 @@ function showMenu(x, y, pkg) {
   menu.innerHTML = items.map((it) => {
     if (it.divider) return '<div class="divider"></div>';
     const label = it.key === 'pin' ? (app && app.pinned ? '取消固定' : '固定到顶部') : it.label;
-    return `<div role="menuitem" tabindex="-1" class="item ${it.danger ? 'danger' : ''}" data-key="${it.key}" data-act="${it.key}">
+    return `<div role="menuitem" aria-label="${esc(label)}" tabindex="-1" class="item ${it.danger ? 'danger' : ''}" data-key="${it.key}" data-act="${it.key}">
       <span>${esc(label)}</span>${it.kbd ? `<span class="k">${it.kbd}</span>` : ''}
     </div>`;
   }).join('');
   menu.classList.add('on');
 
   const rect = menu.getBoundingClientRect();
-  menu.style.left = `${Math.min(x, window.innerWidth - rect.width - 10)}px`;
-  menu.style.top = `${Math.min(y, window.innerHeight - rect.height - 10)}px`;
+  menu.style.left = `${Math.max(0,Math.min(x, window.innerWidth - rect.width - 10))}px`;
+  menu.style.top = `${Math.max(0,Math.min(y, window.innerHeight - rect.height - 10))}px`;
+  menu.querySelector('[role="menuitem"]')?.focus({preventScroll:true});
 }
 
 function hideMenu() {
@@ -1944,6 +1945,18 @@ function bindEvents() {
     if (card) createShortcut(card.dataset.pkg);
   });
 
+  $('grid').addEventListener('keydown',e=>{
+    const card=e.target.closest('.card[data-pkg]');
+    if(!card||!(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')))return;
+    e.preventDefault();const r=card.getBoundingClientRect();showMenu(r.left+r.width/2,r.top+r.height/2,card.dataset.pkg);
+  });
+  $('ctxmenu').addEventListener('keydown',e=>{
+    const items=Array.from($('ctxmenu').querySelectorAll('[role="menuitem"]'));
+    const pos=items.indexOf(document.activeElement);
+    if(!items.length||pos<0)return;
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();items[(pos+(e.key==='ArrowDown'?1:items.length-1))%items.length].focus();}
+    else if(e.key==='Enter'||e.key===' '){e.preventDefault();handleMenu(items[pos].dataset.act);}
+  });
   $('ctxmenu').addEventListener('click', (e) => {
     const item = e.target.closest('.item');
     if (item) handleMenu(item.dataset.act);

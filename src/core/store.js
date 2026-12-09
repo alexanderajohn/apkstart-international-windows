@@ -184,8 +184,9 @@ const DEFAULT_SETTINGS = {
     tabletMode: true,
     // 窗口模式：true=把安卓画面嵌进 ApkStart 自己的窗口（观感统一）；
     // false=让模拟器开自己的原生窗口（绕开嵌入固有的黑边/坐标错位/铺不满问题）。
-    // Native display avoids cross-process Chromium/Qt composition failures.
-    windowEmbed: false,
+    // App-owned host provides real Windows minimize/maximize/close controls.
+    // Native Qt display remains an explicit compatibility option.
+    windowEmbed: true,
     windowDisplayRevision: 1,
   },
 };
@@ -262,9 +263,9 @@ const store = {
   getSettings(profileId = profileRegistry.currentId()) {
     const saved = readJson(SETTINGS_FILE, {});
     const s = deepMerge(DEFAULT_SETTINGS, saved);
-    // Legacy RC settings could contain the previous default embed=true.
-    // Migrate in memory only; retain all Profile data.
-    if(saved.display?.windowDisplayRevision !== 1)s.display.windowEmbed=false;
+    // Use the hosted default when no recorded mode exists. Preserve recorded
+    // native/embedded selections (including RC settings); never migrate userdata.
+    if(saved.display?.windowDisplayRevision !== 1)s.display.windowEmbed=true;
     if (profileId !== 'default') {
       const folders = s.profileShareFolders?.[profileId];
       s.sharedDir = folders?.sharedDir || path.join(profileRegistry.profileRoot(profileId), 'shared');

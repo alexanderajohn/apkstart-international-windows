@@ -155,7 +155,10 @@ class AppWindow {
     this.state = { locale:o.locale || 'en', maximized:false, label: label || '应用', tip: '正在启动安卓运行时…', ready: false, landscape: false };
 
     const area = this._area();
-    const size = AppWindow.sizeFor(area, this.portrait, false);
+    // Start a hosted window with room to grow. Qt can constrain its aspect
+    // ratio, so a nearly full-height initial window leaves maximize no room.
+    const initialArea = this.detachedMode ? area : {...area,w:Math.floor(area.w*0.82),h:Math.floor(area.h*0.80)};
+    const size = AppWindow.sizeFor(initialArea, this.portrait, false);
     const w = Math.max(320, size.w);
     const h = Math.max(420, size.h + TITLEBAR_H);
 

@@ -137,7 +137,7 @@ class Installer {
       // boot_completed and Package Manager alone do not establish interactive
       // readiness. On cold boot, let the same guest settle before the first
       // APK write; installing during System UI startup can amplify overload.
-      if(store.getSettings().display?.windowEmbed===false){
+      { // Android readiness is independent of which Windows window displays it.
         onProgress({stage:'runtime',message:'Waiting for a stable Android system interface…'});
         const waitForStableUi=()=>waitGuestUi(client,{
           checkGuest:()=>verifyOwner(client,store.profiles,expectedProfileId,owner),
@@ -315,12 +315,8 @@ class Installer {
     } else if (iconFallback === 'webp-decode-failed') {
       warnings.push('应用图标（WebP）解码失败，快捷方式暂时使用占位图标。');
     }
-    // The native path does not need a persistent Android battery exemption.
-    // Avoid an unawaited device-idle write racing the first Activity launch.
-    if(settings.display?.windowEmbed!==false){
-      await checkGuest();
-      await client.batteryOptimizeOff(meta.package).catch(() => {});
-    }
+    // Do not silently grant a persistent battery exemption in either display
+    // mode. Installation must not race an unrelated device-idle write.
     // 装应用时作废了旧快照，这里补排一次：空闲时把「已装好新应用」的状态存下来，
     // 否则下次开机要重新冷启动（20 多秒）。
     try { this.runtime.scheduleSnapshotSave?.(12000); } catch (_) { /* ignore */ }
@@ -487,7 +483,7 @@ class Installer {
     const checkGuest=()=>owner?verifyOwner(rt.client,store.profiles,expectedProfileId,owner):assertProfileGuest({expectedProfileId,getProfileId:()=>store.profiles.currentId(),client:rt.client,serial:rt.client?.serial,engine:rt.engine});
     await checkGuest();
     const nativeDisplay=store.getSettings().display?.windowEmbed===false;
-    const inspectUi=owner&&nativeDisplay;
+    const inspectUi=!!owner;
     const nativePostInstall=!!(inspectUi&&afterInstall);
     if(inspectUi){
       onMark('checking Android window and input readiness');
@@ -508,7 +504,7 @@ class Installer {
         const power=await rt.client.shell('dumpsys power',{timeout:8000}).catch(()=> '');
         await checkGuest();
         if(needsNativeForegroundPreparation(health,power)){
-          await rt.client.prepareForeground();
+          await rt.client.prepareForeground({ minimal: true });
           requireHealthy(await stableUi());
         }
         onMark('native post-install foreground verified');
@@ -518,7 +514,7 @@ class Installer {
     // 清掉旧版本可能残留在 /data 里的 wm size / density 覆盖与自动旋转设置。
     // 这些覆盖是持久化的，不清理的话每次启动画面都会被转 90° 躺倒、留黑边、
     // 鼠标点击也无法对应（用户反馈的「旋转黑边 / 未填满 / 点不动同意」）。
-    if(!nativeDisplay)await rt.client.resetDisplayOverrides(!!(store.getSettings().display || {}).landscape).catch(() => {});
+    if(!nativeDisplay&&!nativePostInstall)await rt.client.resetDisplayOverrides(!!(store.getSettings().display || {}).landscape).catch(() => {});
     // 冷启动时顺手做过网络体检：没网就直接说清楚。否则用户只会看到「这个应用一直黑屏」，
     // 完全想不到是虚拟机没网（联网页面拿不到数据就是一块黑底）。
     // 关键修复：Wi-Fi 关联往往比 sys.boot_completed 晚几十秒，红果一进去就拉首页数据，
@@ -642,7 +638,7 @@ class Installer {
         // Activity 起来后立刻把方向锁死。放在这里是因为应用启动过程本身会触发
         // 配置变更（Activity 重建），启动前设的 user-rotation 可能被系统重置回 0 ——
         // 一旦回 0，横屏面板上的画面就会躺倒 90°（用户看到的就是「转不正」）。
-        if (started && !nativeDisplay) {
+        if (started && !nativeDisplay && !nativePostInstall) {
           // eslint-disable-next-line no-await-in-loop
           await rt.client.setOrientation(!!(store.getSettings().display || {}).landscape).catch(() => {});
         }

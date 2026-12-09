@@ -589,10 +589,10 @@ test('uninstall confirmation never treats a pending package or lost ownership as
 });
 
 
-test('native display is the migrated RC default and experimental embed requires a new explicit choice',()=>{
+test('app-owned display is the clean-install default and recorded native choice is preserved',()=>{
   const s=fs.readFileSync(path.join(root,'src/core/store.js'),'utf8');
-  assert.match(s,/windowEmbed: false,\s*windowDisplayRevision: 1/);
-  assert.match(s,/if\(saved\.display\?\.windowDisplayRevision !== 1\)s\.display\.windowEmbed=false/);
+  assert.match(s,/windowEmbed: true,\s*windowDisplayRevision: 1/);
+  assert.match(s,/if\(saved\.display\?\.windowDisplayRevision !== 1\)s\.display\.windowEmbed=true/);
   assert.match(s,/typeof patch\?\.display\?\.windowEmbed==='boolean'/);
   const agent=fs.readFileSync(path.join(root,'src/core/win/agent.ps1'),'utf8');
   // Check the guarded operation in Detach, not the old single-line syntax.
@@ -612,7 +612,7 @@ test('Android foreground exits forced idle and a delayed boot callback cannot de
   const adb=fs.readFileSync(path.join(root,'src/core/adb.js'),'utf8');
   const engine=fs.readFileSync(path.join(root,'src/core/engine.js'),'utf8');
   const emu=fs.readFileSync(path.join(root,'src/core/emulator.js'),'utf8');
-  assert.match(adb,/async prepareForeground\(\)[\s\S]{0,900}dumpsys deviceidle unforce/);
+  assert.match(adb,/async prepareForeground\(\{ minimal = false \} = \{\}\)[\s\S]{0,900}dumpsys deviceidle unforce/);
   assert.match(engine,/this\._activeApps\.size === 0 && !this\.apkOperationBusy/);
   assert.match(engine,/if\(this\.apkOperationBusy\)await this\.emulator\.setPriority\('normal'\)/);
   assert.doesNotMatch(emu,/this\.setPriority\(perf \? 'normal' : 'below'\)/);
@@ -630,8 +630,10 @@ test('native post-install launch avoids unnecessary guest writes and preserves r
   const main=fs.readFileSync(path.join(root,'src/main.js'),'utf8');
   const installer=fs.readFileSync(path.join(root,'src/core/installer.js'),'utf8');
   assert.match(main,/runLaunch\(result\.app\.package, \{ afterInstall: true \}\)/);
-  assert.match(main,/afterInstall && rt\.engine === 'emulator' && displaySettings\(\)\.windowEmbed === false/);
-  assert.match(installer,/if\(settings\.display\?\.windowEmbed!==false\)\{\s*await checkGuest\(\);\s*await client\.batteryOptimizeOff/);
+  assert.match(main,/if \(!\(afterInstall && rt\.engine === 'emulator'\)\)/);
+  assert.doesNotMatch(installer,/client\.batteryOptimizeOff\(/);
+  assert.match(installer,/const inspectUi=!!owner;/);
+  assert.match(installer,/prepareForeground\(\{ minimal: true \}\)/);
   assert.match(installer,/requireHealthy\(health\);[\s\S]*?needsNativeForegroundPreparation\(health,power\)[\s\S]*?requireHealthy\(await stableUi\(\)\)/);
   assert.match(installer,/if \(!nativePostInstall && \(rt\.engine === 'emulator' \|\| rt\.engine === 'builtin'\)\)/);
 });
@@ -899,7 +901,7 @@ test('cold boot avoids PackageManager and ActivityManager calls until boot_compl
 });
 
 
-test('display experiment uses real packaged handoff and preserves the native release gate',()=>{
+test('native diagnostic retains failed maximize and hosted release gate checks actual controls',()=>{
   const smoke=fs.readFileSync(path.join(root,'scripts/asi/windows-shell-smoke.ps1'),'utf8');
   const probe=fs.readFileSync(path.join(root,'scripts/asi/native-host-probe.ps1'),'utf8');
   // Windows PowerShell 5.1 dot-sources non-ASCII scripts using ANSI without BOM.
@@ -915,6 +917,17 @@ test('display experiment uses real packaged handoff and preserves the native rel
   assert.match(probe,/Assert-RenderedCalculator \$surface 'host-probe-restored' \$hostHandle/);
   assert.match(probe,/owned-desktop-check.cjs present/);
   assert.doesNotMatch(probe,/\bSetParent\s*\(|Save-DesktopPhase|report\.complete/);
+  assert.match(smoke,/expectedAttach=if\(\$NativeDisplayDiagnostic\)\{'detached=true'\}else\{'embed=true'\}/);
+  assert.match(smoke,/Invoke-HostedControl \$handle \$label \$uiText.maximize/);
+  assert.match(smoke,/Assert-WindowState \$handle \$false \$true/);
+  assert.match(smoke,/Host maximize did not enlarge the actual Qt window/);
+  assert.match(smoke,/Assert-TestCalculator \$handle 'maximized' \$label/);
+  assert.match(smoke,/Invoke-HostedControl \$handle \$label \$uiText.minimize/);
+  assert.match(smoke,/Invoke-HostedControl \$handle \$label \$uiText.close/);
+  assert.match(smoke,/Assert-TestCalculator \$reopened\[0\] 'reopen' \$label/);
+  assert.match(smoke,/Unexpected native Qt fallback alongside hosted window/);
+  const workflow=fs.readFileSync(path.join(root,'.github/workflows/ci.yml'),'utf8');
+  assert.match(workflow,/record.displayMode -cne 'hosted-default'/);
   const capture=smoke.slice(smoke.indexOf('function Assert-RenderedCalculator'),smoke.indexOf('function Save-DesktopPhase'));
   assert.match(capture,/CaptureBounds\(\$Handle\)/);
   assert.match(capture,/FocusForCapture\(\$FocusHandle\)/);

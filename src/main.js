@@ -1181,7 +1181,7 @@ async function launchOne(pkg, { afterInstall = false } = {}) {
         // the original correction, scoped to this Profile and window.
         setTimeout(() => {
           if (!ownsLaunchWindow()) return;
-          if(!appWin.detachedMode)runtime._healOrientation?.().catch(() => {});
+          if(!afterInstall&&!appWin.detachedMode)runtime._healOrientation?.().catch(() => {});
           learnAppOrientation(pkg).catch(() => {});
         }, 1800);
       },
@@ -1210,10 +1210,10 @@ async function launchOne(pkg, { afterInstall = false } = {}) {
         // 沉浸式 + 关动画 + 收起锁屏：只做一次，之后每次启动都秒进
         // A just-installed native APK must first pass the owned guest UI
         // check in Installer.launch. Do not wake or modify an unhealthy guest.
-        if (!(afterInstall && rt.engine === 'emulator' && displaySettings().windowEmbed === false)) {
+        if (!(afterInstall && rt.engine === 'emulator')) {
           await rt.client.prepareForeground().catch(() => {});
           mark('foreground ready');
-        } else mark('native post-install foreground preparation deferred');
+        } else mark('post-install foreground preparation deferred');
         // 没有重启就返回 null（installer 用原来的 rt）
         return null;
       },

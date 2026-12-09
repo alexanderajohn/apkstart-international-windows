@@ -1,8 +1,9 @@
 ﻿# Exercise the packaged application's normal Windows shell entry points.
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Executable, [switch]$InstallLiveApk,[switch]$UseInstalledRegistration,[switch]$FreshRuntime,
-      [ValidateSet('api','calculator')][string]$Fixture='api')
+      [ValidateSet('api','calculator')][string]$Fixture='api',[switch]$NativeDisplayDiagnostic)
 $ErrorActionPreference = 'Stop'
+if($NativeDisplayDiagnostic -and !$InstallLiveApk){throw 'Native diagnostic requires live APK'}
 if ($FreshRuntime -and (!$InstallLiveApk -or !$UseInstalledRegistration)) {throw 'Fresh runtime validation requires a signed APK and the installed Setup handler'}
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:ASI_RUNNER_KIND -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Requires a disposable hosted Windows runner'
@@ -238,6 +239,35 @@ function Get-NativeAppWindows([string]$Label) {
         if([ShellWindowState]::WindowClass($h) -match 'QWindowIcon'){ $h }
     }
 }
+function Get-HostedAppWindows([string]$Label) {
+    [int[]]$owned=@(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue |
+        Where-Object {$_.Path -eq $exe} | ForEach-Object {$_.Id})
+    if(!$owned.Count){return}
+    [ShellWindowState]::VisibleWindows($owned,$null,$Label)
+}
+function Get-TestAppWindows([string]$Label) {
+    if($NativeDisplayDiagnostic){Get-NativeAppWindows $Label}
+    else {Get-HostedAppWindows $Label}
+}
+function Get-OwnedHostedSurface([IntPtr]$HostHandle,[string]$Label) {
+    if(@(Get-HostedAppWindows $Label) -notcontains $HostHandle){throw 'Hosted window is no longer owned'}
+    if(@(Get-NativeAppWindows $Label).Count){throw 'Unexpected native Qt fallback alongside hosted window'}
+    $sdk=[IO.Path]::GetFullPath($env:ASI_DESKTOP_RUNTIME_DIR).TrimEnd('\')+'\'
+    [int[]]$owned=@(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        $_.Name -match '^(emulator|qemu-system-)' -and $_.Path -and $_.Path.StartsWith($sdk,[StringComparison]::OrdinalIgnoreCase)
+    } | ForEach-Object {$_.Id})
+    $matches=@([ShellWindowState]::VisibleOwnedQtChildren($HostHandle,$owned))
+    if($matches.Count -ne 1){throw "Expected one owned Qt child, got $($matches.Count)"}
+    return $matches[0]
+}
+function Assert-TestCalculator([IntPtr]$Handle,[string]$Phase,[string]$Label) {
+    if($NativeDisplayDiagnostic){Assert-RenderedCalculator $Handle $Phase}
+    else {Assert-RenderedCalculator (Get-OwnedHostedSurface $Handle $Label) $Phase $Handle}
+}
+function Invoke-HostedControl([IntPtr]$Handle,[string]$Label,[string]$Button) {
+    $null=Get-OwnedHostedSurface $Handle $Label
+    Invoke-OwnedControl $Handle $Button ([System.Windows.Automation.ControlType]::Button)
+}
 function Save-WindowControlState([IntPtr]$Handle,[string]$Stage) {
     $description = "$Stage " + [ShellWindowState]::DescribeState($Handle)
     Write-Host "Native window state: $description"
@@ -459,6 +489,7 @@ try {
             @{code='en'; install='Install to Desktop CI'; profile='Profile'; package='Package'; maximize='Maximize'; restore='Restore window'; minimize='Minimize'; close='Close'}
         }
         $env:ASI_DESKTOP_LANGUAGE = $uiText.code
+        $env:ASI_NATIVE_DISPLAY_DIAGNOSTIC = if($NativeDisplayDiagnostic){'1'}else{'0'}
         $profileId = @'
 const store = require('./src/core/store');
 const id = store.profiles.create('Desktop CI').id;
@@ -466,6 +497,8 @@ store.profiles.activate(id);
 store.ensureDirs();
 store.saveSettings({runtime:{dir:process.env.ASI_DESKTOP_RUNTIME_DIR}, uiLocale:process.env.ASI_DESKTOP_LANGUAGE, engine:{prewarm:false},
                     shortcutDir:process.env.ASI_SHORTCUT_DIR, createShortcutOnInstall:true, createStartMenuShortcut:false});
+if(process.env.ASI_NATIVE_DISPLAY_DIAGNOSTIC==='1')store.saveSettings({display:{windowEmbed:false}});
+else if(store.getSettings().display.windowEmbed!==true)throw Error('Expected unmodified hosted display default');
 console.log(id);
 '@ | node
         if ($LASTEXITCODE -ne 0 -or $profileId -notmatch '^p_[a-f0-9]{16}$') {throw 'Expected a new owned Profile'}
@@ -479,7 +512,8 @@ console.log(id);
         $report.profile = $profileId
         $report.package = $pkg
         $report.language = $uiText.code
-        $report.displayMode='native-default'
+        $report.displayMode=if($NativeDisplayDiagnostic){'native-diagnostic'}else{'hosted-default'}
+        $expectedAttach=if($NativeDisplayDiagnostic){'detached=true'}else{'embed=true'}
         $report.sha256 = $inputApk.hash
         Save-DesktopPhase 'Verified signed fixture digest and created isolated Profile'
         Open-Apk ($inputApk.title + ' from Explorer.apk') $src $pkg $profileId $uiText.install $uiText.profile $uiText.package
@@ -531,7 +565,7 @@ console.log(id);
             $deadline = [datetime]::UtcNow.AddMinutes(5)
             do {
                 Start-Sleep -Seconds 2
-                $autoOpened = Select-String -LiteralPath $log -SimpleMatch "launch ok $pkg detached=true" -Quiet
+                $autoOpened = Select-String -LiteralPath $log -SimpleMatch "launch ok $pkg $expectedAttach" -Quiet
             } until ($autoOpened -or [datetime]::UtcNow -gt $deadline)
             if (!$autoOpened) {throw 'Approved APK did not open automatically before clicking the shortcut'}
             $foreground = & $adb -s $owner.serial shell dumpsys activity activities | Select-String ('topResumedActivity.*' + [regex]::Escape($pkg) + '/')
@@ -549,20 +583,21 @@ console.log(id);
         do {
             Start-Sleep -Seconds 2
             $newLog = @(Get-Content -LiteralPath $log -Encoding UTF8 | Select-Object -Skip $logBefore)
-            $attached = $newLog | Select-String -SimpleMatch "launch ok $pkg detached=true" -Quiet
+            $attached = $newLog | Select-String -SimpleMatch "launch ok $pkg $expectedAttach" -Quiet
             $received = $newLog | Select-String -SimpleMatch "Received shortcut for $pkg in Profile $profileId" -Quiet
         } until (($received -and $attached) -or [datetime]::UtcNow -gt $deadline)
         if (!$received -or !$attached) {throw "Shortcut received=$([bool]$received), desktop display attached=$([bool]$attached)"}
-        $windows = @(Get-NativeAppWindows $label)
-        if (!$windows.Count) {throw 'No visible owned native Android app window with the installed app title'}
+        $windows = @(Get-TestAppWindows $label)
+        if (!$windows.Count) {throw 'No visible owned Android app window in the expected display mode'}
         if ($windows.Count -ne 1) {throw 'App window title matched multiple owned windows'}
         $report.windowTitle = $label
         Save-DesktopPhase 'Opened original shortcut and observed the visible app window'
         $handle = $windows[0]
         if ($FreshRuntime -and $Fixture -eq 'calculator') {
-            Assert-RenderedCalculator $handle 'initial'
+            Assert-TestCalculator $handle 'initial' $label
             Save-DesktopPhase 'Verified non-black calculator content before window state changes'
         }
+        if($NativeDisplayDiagnostic){
         Invoke-NativeControl $handle $label 0xF030
         try {
             Assert-WindowState $handle $false $true
@@ -588,22 +623,45 @@ console.log(id);
         $null = [ShellWindowState]::ShowWindowAsync($handle,9)
         Assert-WindowState $handle $false $false
         Save-DesktopPhase 'Verified maximize, restore and minimize with native window system commands'
+        }else{
+            $beforeSurface=Get-OwnedHostedSurface $handle $label
+            $before=[ShellWindowState]::CaptureBounds($beforeSurface)
+            if(!$before){throw 'Missing initial hosted Qt bounds'}
+            Invoke-HostedControl $handle $label $uiText.maximize
+            Assert-WindowState $handle $false $true
+            Start-Sleep -Seconds 2
+            $afterSurface=Get-OwnedHostedSurface $handle $label
+            $after=[ShellWindowState]::CaptureBounds($afterSurface)
+            if(!$after -or ($after[2]*$after[3]) -le ($before[2]*$before[3]*1.10)){throw 'Host maximize did not enlarge the actual Qt window'}
+            if($Fixture -eq 'calculator'){Assert-TestCalculator $handle 'maximized' $label}
+            Invoke-HostedControl $handle $label $uiText.restore
+            Assert-WindowState $handle $false $false
+            Invoke-HostedControl $handle $label $uiText.minimize
+            Assert-WindowState $handle $true $false
+            if(![ShellWindowState]::IsWindow($handle)){throw 'Minimized host lost its window'}
+            $null=[ShellWindowState]::ShowWindowAsync($handle,9)
+            Assert-WindowState $handle $false $false
+            if($Fixture -eq 'calculator'){Assert-TestCalculator $handle 'restored' $label}
+            Save-DesktopPhase 'Verified maximize, restore and minimize with app-owned window buttons and taskbar restore'
+            Save-DesktopPhase 'Verified owned Qt content grows on maximize and renders after restore'
+        }
         $activity = & $adb -s $owner.serial shell dumpsys activity activities | Select-String ('topResumedActivity.*' + [regex]::Escape($pkg) + '/')
         if ($LASTEXITCODE -ne 0 -or !$activity) {throw "$pkg did not reach the foreground"}
         $report.activity = @($activity)[0].Line.Trim()
         Save-DesktopPhase 'Observed installed Android Activity in the foreground'
         if ($FreshRuntime -and $Fixture -eq 'calculator') {
-            Assert-RenderedCalculator $handle 'open'
+            Assert-TestCalculator $handle 'open' $label
             Save-DesktopPhase 'Verified non-black calculator desktop content after launch'
         }
         if ($FreshRuntime) {
-            Invoke-NativeControl $handle $label 0xF060
+            if($NativeDisplayDiagnostic){Invoke-NativeControl $handle $label 0xF060}
+            else{Invoke-HostedControl $handle $label $uiText.close}
             $deadline=[datetime]::UtcNow.AddSeconds(45)
             do {
                 Start-Sleep -Milliseconds 500
-                $closed=@(Get-NativeAppWindows $label) -notcontains $handle
+                $closed=![ShellWindowState]::IsWindow($handle)
             } until ($closed -or [datetime]::UtcNow -gt $deadline)
-            if (!$closed) {throw 'The native Android window did not close'}
+            if (!$closed) {throw 'The Android app window did not close'}
             Start-Sleep -Seconds 8
             $logBefore=@(Get-Content -LiteralPath $log -Encoding UTF8).Count
             $null=[Diagnostics.Process]::Start($openLink)
@@ -612,10 +670,10 @@ console.log(id);
                 Start-Sleep -Seconds 2
                 $newLog=@(Get-Content -LiteralPath $log -Encoding UTF8 | Select-Object -Skip $logBefore)
                 $received=$newLog | Select-String -SimpleMatch "Received shortcut for $pkg in Profile $profileId" -Quiet
-                $attached=$newLog | Select-String -SimpleMatch "launch ok $pkg detached=true" -Quiet
+                $attached=$newLog | Select-String -SimpleMatch "launch ok $pkg $expectedAttach" -Quiet
             } until (($received -and $attached) -or [datetime]::UtcNow -gt $deadline)
             if (!$received -or !$attached) {throw 'Closed app did not reopen through its Profile-qualified shortcut'}
-            $reopened=@(Get-NativeAppWindows $label)
+            $reopened=@(Get-TestAppWindows $label)
             if ($reopened.Count -ne 1) {throw 'Expected one visible reopened app window'}
             $after=Get-Content -Raw (Join-Path $env:APPDATA "apkstart-international/profiles/$profileId/runtime-owner.json") | ConvertFrom-Json
             if ($after.profileId -ne $profileId -or $after.serial -notmatch '^emulator-\d+$') {throw 'Reopen lost Profile ownership'}
@@ -623,7 +681,7 @@ console.log(id);
             if ($LASTEXITCODE -ne 0 -or !$activity) {throw 'Reopened app is not in the foreground'}
             Save-DesktopPhase 'Closed and reopened the installed Android app from the original shortcut'
             if($Fixture -eq 'calculator') {
-                Assert-RenderedCalculator $reopened[0] 'reopen'
+                Assert-TestCalculator $reopened[0] 'reopen' $label
                 Save-DesktopPhase 'Verified non-black calculator desktop content after reopen'
             }
             node scripts/asi/live-package-recovery.cjs $adb $profileId $pkg $src $inputApk.hash

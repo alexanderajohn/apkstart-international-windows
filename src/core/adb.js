@@ -830,11 +830,11 @@ class AdbClient {
    *  - 关掉系统动画，低配机器上体感差别非常大。
    * 全部是 settings 级命令，一次几百毫秒，重复调用无害。
    */
-  async prepareForeground() {
+  async prepareForeground({ minimal = false } = {}) {
     // Native mode uses Android's own display and System UI. In particular do
     // not rewrite immersive mode, density, animations, or networking settings
     // while the guest is recovering from cold boot.
-    if(store.getSettings().display?.windowEmbed===false){
+    if(minimal||store.getSettings().display?.windowEmbed===false){
       await this.shell('dumpsys deviceidle unforce; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard',{timeout:15000});
       return true;
     }
